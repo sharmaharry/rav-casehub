@@ -1,0 +1,386 @@
+@page "/cases/{Id:guid}"
+@inherits AppComponent
+@inject CaseService Cases
+@inject ArrangementService Arrangements
+@inject AdminService Admin
+
+<PageTitle>@(_d?.Case.Reference ?? "Case") · CaseHub</PageTitle>
+
+@if (_d is null)
+{
+    <Alerts Error="@Error" />
+    return;
+}
+
+@{
+    var c = _d.Case;
+    var open = c.Status == CaseStatus.Open;
+    var canEdit = open && Me.Has(Permissions.CasesEdit);
+    var current = _d.Stages.Single(s => s.Stage.Id == c.CurrentStageId);
+}
+
+<div class="d-flex align-items-start mb-2 gap-3 flex-wrap">
+    <div>
+        <h1 class="mb-1">@c.Reference <Badge Value="c.Status" /></h1>
+        <div class="text-muted">
+            @_d.Type.Name ·
+            @if (c.HouseholdId is { } hid) { <a href="households/@hid">@c.Household!.Name</a> }
+            else if (c.PersonId is { } pid) { <a href="people/@pid">@c.Person!.FullName</a> }
+            · opened @Date(c.OpenedAt)
+            @if (c.ClosedAt is not null) { <span> · closed @Date(c.ClosedAt) (@c.CloseReason?.Name)</span> }
+        </div>
+    </div>
+    <div class="ms-auto d-flex gap-2 align-items-center">
+        <label class="small text-muted">Assigned to</label>
+        <select class="form-select form-select-sm w-auto" value="@c.AssignedUserId" disabled="@(!canEdit)" @onchange="AssignCaseworker">
+            <option value="">Unassigned</option>
+            @foreach (var u in _workers) { <option value="@u.Id">@u.DisplayName</option> }
+        </select>
+    </div>
+</div>
+
+<Alerts Error="@Error" Success="@Success" />
+
+<div class="stage-track">
+    @foreach (var s in _d.Stages)
+    {
+        var cls = s.Stage.Id == c.CurrentStageId ? "current" : s.Stage.SortOrder < current.Stage.SortOrder ? "done" : "";
+        <div class="stage @cls" title="@(s.Stage.SlaDays is { } stageSla ? $"Target {stageSla} days" : "")">@s.Stage.Name</div>
+    }
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-7">
+        <div class="card mb-3">
+            <div class="card-header d-flex align-items-center">
+                <strong>Stage: @current.Stage.Name</strong>
+                <span class="ms-2 small @(Overdue ? "text-danger" : "text-muted")">
+                    @DaysInStage days in stage @(current.Stage.SlaDays is { } currentSla ? $"(target {currentSla})" : "")
+                </span>
+            </div>
+            <div class="card-body">
+                @if (CaseRules.IsFirstStage(_d.Type, c.CurrentStageId))
+                {
+                    <RequirementChecklist Title="Intake" SubjectType="SubjectType.Case" SubjectId="c.Id" States="_d.Intake" OnChanged="ReloadAsync" ReadOnly="!open" />
+                }
+                <RequirementChecklist Title="To complete this stage" SubjectType="SubjectType.Case" SubjectId="c.Id"
+                                      States="current.Requirements" OnChanged="ReloadAsync" ReadOnly="!open" ShowEmpty="true" />
+
+                @if (canEdit)
+                {
+                    <div class="d-flex gap-2 mt-3 flex-wrap">
+                        @if (!_d.IsFinalStage)
+                        {
+                            <input class="form-control form-control-sm w-auto flex-grow-1" placeholder="Comment (optional)" @bind="_comment" />
+                            <button class="btn btn-sm btn-primary" disabled="@(Busy || !_d.CanAdvance)" @onclick="Advance"
+                                    title="@(_d.CanAdvance ? "" : "Complete the stage requirements first")">
+                                Move to @CaseRules.NextStage(_d.Type, c.CurrentStageId).Name →
+                            </button>
+                        }
+                        @if (current.Stage.SortOrder > _d.Stages[0].Stage.SortOrder)
+                        {
+                            <button class="btn btn-sm btn-outline-secondary" @onclick="() => _returning = !_returning">Send back…</button>
+                        }
+                    </div>
+                    @if (_returning)
+                    {
+                        <div class="d-flex gap-2 mt-2">
+                            <select class="form-select form-select-sm w-auto" @bind="_returnTo">
+                                @foreach (var s in _d.Stages.Where(s => s.Stage.SortOrder < current.Stage.SortOrder)) { <option value="@s.Stage.Id">@s.Stage.Name</option> }
+                            </select>
+                            <input class="form-control form-control-sm" placeholder="Reason (required)" @bind="_returnReason" />
+                            <button class="btn btn-sm btn-warning" @onclick="Return">Send back</button>
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+
+        @* ---------------- Arrangements ---------------- *@
+        <div class="card mb-3">
+            <div class="card-header d-flex align-items-center">
+                <strong>Arrangements</strong>
+                @if (open && Me.Has(Permissions.ArrangementsEdit) && _d.Type.ArrangementTypes.Count > 0)
+                {
+                    <div class="ms-auto d-flex gap-1">
+                        <select class="form-select form-select-sm w-auto" @bind="_newArrType">
+                            <option value="">New arrangement…</option>
+                            @foreach (var t in _d.Type.ArrangementTypes) { <option value="@t.Id">@t.Name</option> }
+                        </select>
+                        <button class="btn btn-sm btn-outline-primary" disabled="@string.IsNullOrEmpty(_newArrType)" @onclick="CreateArrangement">Add</button>
+                    </div>
+                }
+            </div>
+            <div class="card-body">
+                @foreach (var av in _d.Arrangements)
+                {
+                    var a = av.Arrangement;
+                    var canArr = open && a.IsOpen && Me.Has(Permissions.ArrangementsEdit);
+                    <div class="border rounded p-3 mb-3">
+                        <div class="d-flex align-items-center gap-2 mb-2">
+                            <strong>@a.ArrangementType!.Name</strong>
+                            <Badge Value="a.Status" />
+                            <span class="small text-muted">
+                                requested @Date(a.RequestedAt)
+                                @if (a.StartedAt is not null) { <span> · started @Date(a.StartedAt)</span> }
+                                @if (a.EndedAt is not null) { <span> · ended @Date(a.EndedAt)</span> }
+                                @if (a.CancelledAt is not null) { <span> · cancelled @Date(a.CancelledAt)</span> }
+                            </span>
+                        </div>
+                        @if (!string.IsNullOrEmpty(a.Reason)) { <div class="small mb-2">@a.Reason</div> }
+
+                        <table class="table table-sm mb-2">
+                            <thead><tr><th>Function</th><th>Assigned</th><th></th></tr></thead>
+                            <tbody>
+                            @foreach (var (fn, assigned) in av.Functions)
+                            {
+                                <tr>
+                                    <td>@fn.Name <span class="small text-muted">(@fn.MinCount@(fn.MaxCount is { } mx ? $"–{mx}" : "+"))</span>
+                                        @if (fn.EligibleRole is not null) { <div class="small text-muted">needs approved @fn.EligibleRole.Name</div> }
+                                    </td>
+                                    <td>
+                                        @foreach (var x in assigned)
+                                        {
+                                            <div>
+                                                @if (x.PersonId is { } xp) { <a href="people/@xp">@x.AssigneeName</a> } else { <a href="households/@x.HouseholdId">@x.AssigneeName</a> }
+                                                @if (canArr) { <button class="btn btn-sm btn-link text-danger py-0" @onclick="() => RunAndReload(() => Arrangements.UnassignAsync(a.Id, x.Id))">remove</button> }
+                                            </div>
+                                        }
+                                        @if (assigned.Count < fn.MinCount) { <span class="text-danger small">needs @(fn.MinCount - assigned.Count) more</span> }
+                                    </td>
+                                    <td class="text-end">
+                                        @if (canArr && (fn.MaxCount is null || assigned.Count < fn.MaxCount))
+                                        {
+                                            @if (_assigning == (a.Id, fn.Id))
+                                            {
+                                                <select class="form-select form-select-sm" @onchange="e => Assign(a.Id, fn.Id, e.Value?.ToString())">
+                                                    <option value="">Choose…</option>
+                                                    @foreach (var cand in _candidates) { <option value="@CandidateKey(cand)">@cand.Name</option> }
+                                                </select>
+                                                @if (_candidates.Count == 0) { <div class="small text-muted">No approved volunteers available.</div> }
+                                            }
+                                            else
+                                            {
+                                                <button class="btn btn-sm btn-outline-primary" @onclick="() => LoadCandidates(a.Id, fn.Id)">Assign</button>
+                                            }
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                            </tbody>
+                        </table>
+
+                        @if (a.Status == ArrangementStatus.Setup)
+                        {
+                            <RequirementChecklist Title="Set-up" SubjectType="SubjectType.Arrangement" SubjectId="a.Id" States="av.Setup" OnChanged="ReloadAsync" ReadOnly="!canArr" />
+                        }
+                        @if (av.Monitoring.Count > 0 && a.Status != ArrangementStatus.Setup)
+                        {
+                            <h6 class="mt-2">Monitoring</h6>
+                            <table class="table table-sm mb-2">
+                                @foreach (var m in av.Monitoring)
+                                {
+                                    <tr>
+                                        <td>@m.Name <span class="small text-muted">every @m.RecurrenceDays days</span></td>
+                                        <td class="small">last: @(m.LastCompletedAt is null ? "never" : Date(m.LastCompletedAt))</td>
+                                        <td class="small @(m.IsOverdue ? "text-danger fw-semibold" : "")">@(m.NextDueAt is null ? "" : (m.IsOverdue ? "overdue since " : "next due ") + Date(m.NextDueAt))</td>
+                                        <td class="text-end">
+                                            @if (canArr && Me.Has(Permissions.RequirementsComplete))
+                                            {
+                                                <button class="btn btn-sm btn-outline-success" @onclick="() => _monitoring = (a.Id, m.DefinitionId)">Record</button>
+                                            }
+                                        </td>
+                                    </tr>
+                                    @if (_monitoring == (a.Id, m.DefinitionId))
+                                    {
+                                        <tr><td colspan="4">
+                                            <RequirementChecklist SubjectType="SubjectType.Arrangement" SubjectId="a.Id"
+                                                                  States="[new RequirementState(m.DefinitionId, m.Name, true, RequirementStatus.Missing, m.LastCompletedAt, m.NextDueAt, null)]"
+                                                                  OnChanged="AfterMonitoring" />
+                                        </td></tr>
+                                    }
+                                }
+                            </table>
+                        }
+                        @if (a.Status == ArrangementStatus.Active)
+                        {
+                            <RequirementChecklist Title="Before ending" SubjectType="SubjectType.Arrangement" SubjectId="a.Id" States="av.Closeout" OnChanged="ReloadAsync" ReadOnly="!canArr" />
+                        }
+
+                        @if (canArr)
+                        {
+                            <div class="d-flex gap-2 align-items-center flex-wrap">
+                                @if (a.Status == ArrangementStatus.Setup)
+                                {
+                                    <input type="date" class="form-control form-control-sm w-auto" @bind="_actionDate" />
+                                    <button class="btn btn-sm btn-success" @onclick='() => RunAndReload(() => Arrangements.StartAsync(a.Id, Utc(_actionDate)), "Arrangement started.")'>Start</button>
+                                    <input class="form-control form-control-sm w-auto" placeholder="Cancel reason" @bind="_cancelReason" />
+                                    <button class="btn btn-sm btn-outline-danger" @onclick='() => RunAndReload(() => Arrangements.CancelAsync(a.Id, _cancelReason ?? string.Empty), "Arrangement cancelled.")'>Cancel</button>
+                                }
+                                else if (a.Status == ArrangementStatus.Active)
+                                {
+                                    <input type="date" class="form-control form-control-sm w-auto" @bind="_actionDate" />
+                                    <button class="btn btn-sm btn-outline-dark" @onclick='() => RunAndReload(() => Arrangements.EndAsync(a.Id, Utc(_actionDate)), "Arrangement ended.")'>End</button>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+                @if (_d.Arrangements.Count == 0) { <p class="text-muted small mb-0">No arrangements.</p> }
+            </div>
+        </div>
+
+        @* ---------------- Close / reopen ---------------- *@
+        <div class="card mb-3">
+            <div class="card-header"><strong>@(open ? "Closing the case" : "Case closed")</strong></div>
+            <div class="card-body">
+                @if (open)
+                {
+                    <RequirementChecklist Title="Before closing" SubjectType="SubjectType.Case" SubjectId="c.Id" States="_d.Closeout" OnChanged="ReloadAsync" />
+                    @if (Me.Has(Permissions.CasesClose))
+                    {
+                        <div class="d-flex gap-2">
+                            <select class="form-select form-select-sm w-auto" @bind="_closeReason">
+                                <option value="">Close reason…</option>
+                                @foreach (var r in _d.Type.CloseReasons) { <option value="@r.Id">@r.Name</option> }
+                            </select>
+                            <button class="btn btn-sm btn-danger" disabled="@(!_d.CanClose || string.IsNullOrEmpty(_closeReason))" @onclick="Close">Close case</button>
+                        </div>
+                        @if (!_d.CanClose) { <div class="small text-muted mt-1">End or cancel open arrangements and complete the closing requirements first.</div> }
+                    }
+                }
+                else if (Me.Has(Permissions.CasesClose))
+                {
+                    <div class="d-flex gap-2">
+                        <input class="form-control form-control-sm" placeholder="Reason for reopening" @bind="_reopenReason" />
+                        <button class="btn btn-sm btn-outline-primary" @onclick="Reopen">Reopen</button>
+                    </div>
+                }
+            </div>
+        </div>
+
+        @* ---------------- Summary & history ---------------- *@
+        <div class="card mb-3">
+            <div class="card-header d-flex"><strong>Summary</strong>
+                @if (canEdit) { <button class="btn btn-sm btn-link ms-auto" @onclick="() => { _editingSummary = !_editingSummary; _summary = c.Summary; }">Edit</button> }
+            </div>
+            <div class="card-body">
+                @if (_editingSummary)
+                {
+                    <textarea class="form-control" rows="3" @bind="_summary"></textarea>
+                    <button class="btn btn-sm btn-primary mt-2" @onclick="SaveSummary">Save</button>
+                }
+                else { <div class="note-text">@(c.Summary ?? "—")</div> }
+            </div>
+        </div>
+
+        <div class="card mb-3">
+            <div class="card-header"><strong>Stage history</strong></div>
+            <div class="card-body p-0">
+                <table class="table table-sm mb-0">
+                    @foreach (var h in _history)
+                    {
+                        <tr>
+                            <td class="small text-nowrap">@DateTimeText(h.ChangedAt)</td>
+                            <td>@(h.FromStage is null ? "" : h.FromStage.Name + " → ")@h.ToStage?.Name</td>
+                            <td class="small text-muted">@h.Comment</td>
+                        </tr>
+                    }
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-5">
+        <CustomFieldsPanel Entity="CustomFieldEntity.Case" EntityId="Id" />
+        <NotesPanel @ref="_notes" SubjectType="SubjectType.Case" SubjectId="Id" IncludeArrangements="true" />
+        <DocumentsPanel SubjectType="SubjectType.Case" SubjectId="Id" />
+    </div>
+</div>
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private CaseDetail? _d;
+    private List<CaseStageHistory> _history = [];
+    private List<User> _workers = [];
+    private List<(Guid? PersonId, Guid? HouseholdId, string Name)> _candidates = [];
+    private (Guid, Guid)? _assigning;
+    private (Guid, Guid)? _monitoring;
+    private NotesPanel? _notes;
+    private string? _comment, _newArrType, _closeReason, _reopenReason, _returnReason, _cancelReason, _summary;
+    private Guid _returnTo;
+    private bool _returning, _editingSummary;
+    private DateTime _actionDate = DateTime.UtcNow.Date;
+
+    private int DaysInStage => (int)(DateTime.UtcNow - _d!.Case.StageEnteredAt).TotalDays;
+    private bool Overdue => _d!.Case.CurrentStage?.SlaDays is { } sla && DaysInStage > sla && _d.Case.Status == CaseStatus.Open;
+
+    protected override async Task LoadAsync()
+    {
+        _d = await Cases.GetDetailAsync(Id);
+        _history = await Cases.HistoryAsync(Id);
+        if (_workers.Count == 0) _workers = await Admin.CaseworkersAsync();
+        _returnTo = _d.Stages[0].Stage.Id;
+        _assigning = null;
+        _monitoring = null;
+    }
+
+    private static DateTime Utc(DateTime d) => d.Date == DateTime.UtcNow.Date ? DateTime.UtcNow : DateTime.SpecifyKind(d, DateTimeKind.Utc);
+
+    private Task AssignCaseworker(ChangeEventArgs e) =>
+        RunAndReload(() => Cases.AssignAsync(Id, Guid.TryParse(e.Value?.ToString(), out var g) ? g : null), "Assignment updated.");
+
+    private async Task Advance()
+    {
+        await RunAndReload(() => Cases.AdvanceStageAsync(Id, _comment), "Moved to the next stage.");
+        if (Error is null) _comment = null;
+    }
+
+    private async Task Return()
+    {
+        await RunAndReload(() => Cases.ReturnToStageAsync(Id, _returnTo, _returnReason ?? string.Empty), "Case sent back.");
+        if (Error is null) { _returning = false; _returnReason = null; }
+    }
+
+    private async Task CreateArrangement()
+    {
+        if (!Guid.TryParse(_newArrType, out var t)) return;
+        await RunAndReload(() => Arrangements.CreateAsync(Id, t, null), "Arrangement added.");
+        _newArrType = null;
+    }
+
+    private async Task LoadCandidates(Guid arrangementId, Guid functionId)
+    {
+        if (await Run(async () => _candidates = await Arrangements.CandidatesAsync(arrangementId, functionId)))
+            _assigning = (arrangementId, functionId);
+    }
+
+    private static string CandidateKey((Guid? PersonId, Guid? HouseholdId, string Name) c) =>
+        c.PersonId is { } p ? $"p:{p}" : $"h:{c.HouseholdId}";
+
+    private async Task Assign(Guid arrangementId, Guid functionId, string? key)
+    {
+        if (string.IsNullOrEmpty(key) || !Guid.TryParse(key[2..], out var id)) return;
+        var isPerson = key.StartsWith("p:");
+        await RunAndReload(() => Arrangements.AssignAsync(arrangementId, functionId, isPerson ? id : null, isPerson ? null : id), "Assigned.");
+    }
+
+    private async Task AfterMonitoring()
+    {
+        _monitoring = null;
+        await ReloadAsync();
+        if (_notes is not null) await _notes.RefreshAsync();
+    }
+
+    private Task Close() =>
+        Guid.TryParse(_closeReason, out var r) ? RunAndReload(() => Cases.CloseAsync(Id, r), "Case closed.") : Task.CompletedTask;
+
+    private Task Reopen() => RunAndReload(() => Cases.ReopenAsync(Id, _reopenReason ?? string.Empty), "Case reopened.");
+
+    private async Task SaveSummary()
+    {
+        await RunAndReload(() => Cases.UpdateSummaryAsync(Id, _summary), "Summary saved.");
+        if (Error is null) _editingSummary = false;
+    }
+}

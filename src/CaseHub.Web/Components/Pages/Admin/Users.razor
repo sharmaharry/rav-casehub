@@ -1,0 +1,91 @@
+@page "/admin/users"
+@inherits AppComponent
+@inject AdminService Admin
+
+<PageTitle>Users · CaseHub</PageTitle>
+<h1>Users</h1>
+<Alerts Error="@Error" Success="@Success" />
+
+<div class="card mb-3"><div class="card-body">
+    <h6>Invite a user</h6>
+    <div class="row g-2">
+        <div class="col-md-3"><input class="form-control form-control-sm" placeholder="Display name" @bind="_name" /></div>
+        <div class="col-md-3"><input class="form-control form-control-sm" placeholder="E-mail" @bind="_email" /></div>
+        <div class="col-md-4"><input class="form-control form-control-sm" placeholder="Identity provider subject (optional)" @bind="_subject" /></div>
+        <div class="col-md-2"><button class="btn btn-sm btn-primary" @onclick="Invite">Add user</button></div>
+    </div>
+    <div class="small text-muted mt-1">Leave the subject blank to link the account automatically by e-mail the first time they sign in.</div>
+</div></div>
+
+<table class="table table-sm bg-white align-middle">
+    <thead><tr><th>Name</th><th>E-mail</th><th>Access</th><th>Last sign-in</th><th></th></tr></thead>
+    <tbody>
+    @foreach (var u in _users)
+    {
+        <tr class="@(u.IsActive ? "" : "text-muted")">
+            <td>@u.DisplayName @if (u.IsPending) { <span class="badge text-bg-warning">invited</span> }</td>
+            <td>@u.Email</td>
+            <td class="small">@string.Join("; ", u.Roles)</td>
+            <td class="small">@DateTimeText(u.LastLoginAt)</td>
+            <td class="text-end text-nowrap">
+                <button class="btn btn-sm btn-link" @onclick="() => Manage(u.Id)">Access</button>
+                <button class="btn btn-sm btn-link" @onclick="() => RunAndReload(() => Admin.SetUserActiveAsync(u.Id, !u.IsActive))">@(u.IsActive ? "Deactivate" : "Activate")</button>
+            </td>
+        </tr>
+        @if (_managing == u.Id)
+        {
+            <tr class="table-light"><td colspan="5">
+                @foreach (var g in _grants)
+                {
+                    <span class="badge text-bg-light me-1">@g.AccessRole!.Name @@ @g.Location!.Name
+                        <button class="btn btn-sm btn-link text-danger p-0 ms-1" @onclick="() => Revoke(g)">×</button></span>
+                }
+                <div class="d-flex gap-2 mt-2">
+                    <select class="form-select form-select-sm w-auto" @bind="_grantLocation">
+                        @foreach (var l in _locations) { <option value="@l.Id">@l.Name</option> }
+                    </select>
+                    <select class="form-select form-select-sm w-auto" @bind="_grantRole">
+                        @foreach (var r in _roles) { <option value="@r.Id">@r.Name</option> }
+                    </select>
+                    <button class="btn btn-sm btn-outline-primary" @onclick="Grant">Grant</button>
+                </div>
+            </td></tr>
+        }
+    }
+    </tbody>
+</table>
+
+@code {
+    private List<UserListItem> _users = [];
+    private List<UserLocationRole> _grants = [];
+    private List<Location> _locations = [];
+    private List<AccessRole> _roles = [];
+    private string? _name, _email, _subject;
+    private Guid? _managing;
+    private Guid _grantLocation, _grantRole;
+
+    protected override async Task LoadAsync()
+    {
+        _users = await Admin.UsersAsync();
+        _locations = await Admin.LocationsAsync();
+        _roles = await Admin.RolesAsync();
+        if (_grantLocation == Guid.Empty && _locations.Count > 0) _grantLocation = _locations[0].Id;
+        if (_grantRole == Guid.Empty && _roles.Count > 0) _grantRole = _roles[0].Id;
+        if (_managing is { } m) _grants = await Admin.UserRolesAsync(m);
+    }
+
+    private async Task Invite()
+    {
+        await RunAndReload(() => Admin.CreateUserAsync(_name ?? string.Empty, _email ?? string.Empty, _subject), "User added. Grant them access below.");
+        if (Error is null) { _name = _email = _subject = null; }
+    }
+
+    private async Task Manage(Guid userId)
+    {
+        _managing = _managing == userId ? null : userId;
+        if (_managing is { } m) await Run(async () => _grants = await Admin.UserRolesAsync(m));
+    }
+
+    private Task Grant() => RunAndReload(() => Admin.GrantAsync(_managing!.Value, _grantLocation, _grantRole), "Access granted.");
+    private Task Revoke(UserLocationRole g) => RunAndReload(() => Admin.RevokeAsync(g.UserId, g.LocationId, g.AccessRoleId), "Access removed.");
+}

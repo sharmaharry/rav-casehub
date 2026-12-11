@@ -1,0 +1,89 @@
+@inherits AppComponent
+@inject VolunteerService Volunteers
+@inject ConfigurationService Config
+
+@if (!Me.Has(Permissions.VolunteersView)) { return; }
+<div class="card mb-3">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <strong>Volunteer roles</strong>
+        @if (Me.Has(Permissions.VolunteersEdit) && _availableRoles.Count > 0)
+        {
+            <div class="d-flex gap-1">
+                <select class="form-select form-select-sm w-auto" @bind="_roleToApply">
+                    <option value="">Apply for role…</option>
+                    @foreach (var r in _availableRoles) { <option value="@r.Id">@r.Name</option> }
+                </select>
+                <button class="btn btn-sm btn-outline-primary" disabled="@(string.IsNullOrEmpty(_roleToApply))" @onclick="Apply">Apply</button>
+            </div>
+        }
+    </div>
+    <div class="card-body">
+        <Alerts Error="@Error" Success="@Success" />
+        @foreach (var v in _apps)
+        {
+            <div class="mb-3">
+                <div class="d-flex align-items-center gap-2">
+                    <strong>@v.Application.VolunteerRole!.Name</strong>
+                    <Badge Value="v.Approval.Status" />
+                    @if (v.Application.OverrideReason is not null) { <span class="small text-muted">@v.Application.OverrideReason</span> }
+                    @if (Me.Has(Permissions.VolunteersEdit))
+                    {
+                        <div class="ms-auto">
+                            @if (v.Application.StatusOverride is null)
+                            {
+                                <input class="form-control form-control-sm d-inline-block w-auto" placeholder="Reason" @bind="_overrideReason" />
+                                <button class="btn btn-sm btn-link" @onclick="() => Override(v, VolunteerStatus.Inactive)">Mark inactive</button>
+                                <button class="btn btn-sm btn-link text-danger" @onclick="() => Override(v, VolunteerStatus.Denied)">Deny</button>
+                            }
+                            else
+                            {
+                                <button class="btn btn-sm btn-link" @onclick="() => Override(v, null)">Reactivate</button>
+                            }
+                        </div>
+                    }
+                </div>
+                @foreach (var stage in Enum.GetValues<VolunteerStage>())
+                {
+                    var states = v.Approval.Requirements.Where(r => r.Stage == stage).Select(r => r.State).ToList();
+                    <RequirementChecklist Title="@stage.ToString()" SubjectType="SubjectType" SubjectId="SubjectId" States="states"
+                                          OnChanged="ReloadAsync" />
+                }
+            </div>
+        }
+        @if (Loaded && _apps.Count == 0) { <p class="text-muted small mb-0">Not applied for any volunteer role.</p> }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SubjectType SubjectType { get; set; }
+    [Parameter, EditorRequired] public Guid SubjectId { get; set; }
+
+    private List<VolunteerDetail> _apps = [];
+    private List<VolunteerRole> _availableRoles = [];
+    private string? _roleToApply;
+    private string? _overrideReason;
+
+    protected override async Task LoadAsync()
+    {
+        if (!Me.Has(Permissions.VolunteersView)) return;
+        _apps = await Volunteers.ForSubjectAsync(SubjectType, SubjectId);
+        var scope = SubjectType == SubjectType.Person ? VolunteerRoleScope.Person : VolunteerRoleScope.Household;
+        _availableRoles = (await Config.VolunteerRolesAsync())
+            .Where(r => r.Scope == scope && _apps.All(a => a.Application.VolunteerRoleId != r.Id)).ToList();
+    }
+
+    private async Task Apply()
+    {
+        if (!Guid.TryParse(_roleToApply, out var roleId)) return;
+        await RunAndReload(() => Volunteers.ApplyAsync(roleId,
+            SubjectType == SubjectType.Person ? SubjectId : null,
+            SubjectType == SubjectType.Household ? SubjectId : null), "Application recorded.");
+        _roleToApply = null;
+    }
+
+    private async Task Override(VolunteerDetail v, VolunteerStatus? status)
+    {
+        await RunAndReload(() => Volunteers.SetOverrideAsync(v.Application.Id, status, _overrideReason));
+        _overrideReason = null;
+    }
+}

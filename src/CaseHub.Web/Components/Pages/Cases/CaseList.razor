@@ -1,0 +1,67 @@
+@page "/cases"
+@inherits AppComponent
+@inject CaseService Cases
+@inject ConfigurationService Config
+
+<PageTitle>Cases · CaseHub</PageTitle>
+<div class="d-flex align-items-center mb-3">
+    <h1 class="mb-0">Cases</h1>
+    @if (Me.Has(Permissions.CasesEdit)) { <a class="btn btn-primary ms-auto" href="cases/new">Open a case</a> }
+</div>
+<Alerts Error="@Error" />
+
+<div class="row g-2 mb-3">
+    <div class="col-md-4"><input class="form-control" placeholder="Reference or name…" @bind="_search" @bind:event="oninput" @bind:after="ReloadAsync" /></div>
+    <div class="col-md-3">
+        <select class="form-select" @bind="_type" @bind:after="ReloadAsync">
+            <option value="">All case types</option>
+            @foreach (var t in _types) { <option value="@t.Id">@t.Name</option> }
+        </select>
+    </div>
+    <div class="col-md-2">
+        <select class="form-select" @bind="_status" @bind:after="ReloadAsync">
+            <option value="Open">Open</option>
+            <option value="Closed">Closed</option>
+            <option value="">All</option>
+        </select>
+    </div>
+    <div class="col-md-3 d-flex align-items-center gap-3">
+        <label><input type="checkbox" class="form-check-input" @bind="Mine" @bind:after="ReloadAsync" /> Mine</label>
+        <label><input type="checkbox" class="form-check-input" @bind="Overdue" @bind:after="ReloadAsync" /> Overdue</label>
+    </div>
+</div>
+
+<table class="table table-hover bg-white">
+    <thead><tr><th>Reference</th><th>Type</th><th>Subject</th><th>Stage</th><th>Days in stage</th><th>Assigned</th><th>Status</th></tr></thead>
+    <tbody>
+    @foreach (var c in _rows)
+    {
+        <tr>
+            <td><a href="cases/@c.Id">@c.Reference</a></td>
+            <td>@c.CaseType</td>
+            <td>@c.SubjectName</td>
+            <td>@c.Stage</td>
+            <td class="@(c.IsOverdue ? "text-danger fw-semibold" : "")">@c.DaysInStage</td>
+            <td>@c.AssignedTo</td>
+            <td><Badge Value="c.Status" /></td>
+        </tr>
+    }
+    @if (Loaded && _rows.Count == 0) { <tr><td colspan="7" class="text-muted">No cases match.</td></tr> }
+    </tbody>
+</table>
+
+@code {
+    [SupplyParameterFromQuery(Name = "mine")] public bool Mine { get; set; }
+    [SupplyParameterFromQuery(Name = "overdue")] public bool Overdue { get; set; }
+
+    private List<CaseListItem> _rows = [];
+    private List<CaseType> _types = [];
+    private string? _search, _type, _status = "Open";
+
+    protected override async Task LoadAsync()
+    {
+        if (_types.Count == 0) _types = await Config.CaseTypesAsync();
+        CaseStatus? status = Enum.TryParse<CaseStatus>(_status, out var s) ? s : null;
+        _rows = await Cases.ListAsync(new CaseFilter(_search, Guid.TryParse(_type, out var t) ? t : null, status, Mine, Overdue));
+    }
+}

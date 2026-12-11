@@ -1,0 +1,60 @@
+@page "/reports"
+@inherits AppComponent
+@inject ReportService Reports
+
+<PageTitle>Reports · CaseHub</PageTitle>
+<div class="d-flex align-items-center mb-3">
+    <h1 class="mb-0">Reports</h1>
+    <a class="btn btn-outline-primary ms-auto" href="/reports/open-cases.csv?location=@Me.LocationId" target="_top" download>Export open cases (CSV)</a>
+</div>
+<Alerts Error="@Error" />
+
+<div class="card mb-4">
+    <div class="card-header"><strong>Pipeline – open cases by stage</strong></div>
+    <div class="card-body p-0">
+        <table class="table table-sm mb-0">
+            <thead><tr><th>Case type</th><th>Stage</th><th class="text-end">Cases</th><th class="text-end">Past target</th><th class="w-50"></th></tr></thead>
+            <tbody>
+            @foreach (var p in _pipeline)
+            {
+                <tr>
+                    <td>@p.CaseType</td><td>@p.Stage</td><td class="text-end">@p.Count</td>
+                    <td class="text-end @(p.Overdue > 0 ? "text-danger" : "")">@p.Overdue</td>
+                    <td><div class="bg-primary rounded" style="height:.6rem;width:@(Max == 0 ? 0 : p.Count * 100 / Max)%"></div></td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header"><strong>All open cases</strong></div>
+    <div class="card-body p-0">
+        <table class="table table-sm table-hover mb-0">
+            <thead><tr><th>Reference</th><th>Type</th><th>Stage</th><th>Subject</th><th>Assigned</th><th>Opened</th><th class="text-end">Days in stage</th></tr></thead>
+            <tbody>
+            @foreach (var c in _open)
+            {
+                <tr>
+                    <td><a href="cases/@c.Id">@c.Reference</a></td><td>@c.CaseType</td><td>@c.Stage</td><td>@c.SubjectName</td>
+                    <td>@c.AssignedTo</td><td>@Date(c.OpenedAt)</td>
+                    <td class="text-end @(c.IsOverdue ? "text-danger fw-semibold" : "")">@c.DaysInStage</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    private List<(string CaseType, string Stage, int Count, int Overdue)> _pipeline = [];
+    private List<OpenCaseRow> _open = [];
+    private int Max => _pipeline.Count == 0 ? 0 : _pipeline.Max(p => p.Count);
+
+    protected override async Task LoadAsync()
+    {
+        _pipeline = await Reports.PipelineAsync();
+        _open = await Reports.OpenCasesAsync();
+    }
+}

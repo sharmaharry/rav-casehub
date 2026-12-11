@@ -1,0 +1,81 @@
+@page "/settings/volunteer-roles"
+@inherits AppComponent
+@inject ConfigurationService Config
+
+<PageTitle>Volunteer roles · CaseHub</PageTitle>
+<h1>Volunteer roles</h1>
+<p class="text-muted">A volunteer's status is worked out from these requirements: Application → Approval → Onboarding.</p>
+<Alerts Error="@Error" Success="@Success" />
+
+<div class="card mb-3"><div class="card-body">
+    <div class="row g-2">
+        <div class="col-md-4"><input class="form-control form-control-sm" placeholder="Role name" @bind="_name" /></div>
+        <div class="col-md-3">
+            <select class="form-select form-select-sm" @bind="_scope">
+                <option value="@VolunteerRoleScope.Person">Individual people</option>
+                <option value="@VolunteerRoleScope.Household">Whole households</option>
+            </select>
+        </div>
+        <div class="col-md-3"><input class="form-control form-control-sm" placeholder="Description" @bind="_description" /></div>
+        <div class="col-md-2"><button class="btn btn-sm btn-primary" @onclick="Create">Add role</button></div>
+    </div>
+</div></div>
+
+@foreach (var r in _roles)
+{
+    <div class="card mb-3">
+        <div class="card-header"><strong>@r.Name</strong> <span class="small text-muted">@r.Scope · @r.Description</span></div>
+        <div class="card-body">
+            @foreach (var stage in Enum.GetValues<VolunteerStage>())
+            {
+                <div class="small"><strong>@stage:</strong>
+                    @foreach (var q in r.Requirements.Where(x => x.Stage == stage))
+                    {
+                        <span class="badge text-bg-light me-1">@q.RequirementDefinition!.Name
+                            <button class="btn btn-sm btn-link text-danger p-0 ms-1" @onclick="() => RunAndReload(() => Config.RemoveVolunteerRequirementAsync(q.Id))">×</button></span>
+                    }
+                </div>
+            }
+            <div class="row g-2 mt-2">
+                <div class="col-md-5"><RequirementSelect Definitions="_defs" Value="Pick(r.Id)" ValueChanged="v => _pick[r.Id] = v" /></div>
+                <div class="col-md-3">
+                    <select class="form-select form-select-sm" value="@StageFor(r.Id)" @onchange="e => _stage[r.Id] = Enum.Parse<VolunteerStage>(e.Value!.ToString()!)">
+                        @foreach (var s in Enum.GetValues<VolunteerStage>()) { <option value="@s">@s</option> }
+                    </select>
+                </div>
+                <div class="col-md-2"><button class="btn btn-sm btn-outline-primary" @onclick="() => AddRequirement(r.Id)">Add</button></div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<VolunteerRole> _roles = [];
+    private List<RequirementDefinition> _defs = [];
+    private readonly Dictionary<Guid, Guid?> _pick = [];
+    private readonly Dictionary<Guid, VolunteerStage> _stage = [];
+    private string? _name, _description;
+    private VolunteerRoleScope _scope = VolunteerRoleScope.Person;
+
+    protected override async Task LoadAsync()
+    {
+        _roles = await Config.VolunteerRolesAsync();
+        _defs = await Config.RequirementDefinitionsAsync(activeOnly: true);
+    }
+
+    private Guid? Pick(Guid roleId) => _pick.GetValueOrDefault(roleId);
+    private VolunteerStage StageFor(Guid roleId) => _stage.GetValueOrDefault(roleId, VolunteerStage.Approval);
+
+    private async Task Create()
+    {
+        await RunAndReload(() => Config.SaveVolunteerRoleAsync(Guid.Empty, _name ?? string.Empty, _scope, _description), "Role added.");
+        if (Error is null) { _name = null; _description = null; }
+    }
+
+    private async Task AddRequirement(Guid roleId)
+    {
+        if (Pick(roleId) is not { } def) { Error = "Choose a requirement."; return; }
+        await RunAndReload(() => Config.AddVolunteerRequirementAsync(roleId, def, StageFor(roleId)), "Requirement added.");
+        _pick.Remove(roleId);
+    }
+}

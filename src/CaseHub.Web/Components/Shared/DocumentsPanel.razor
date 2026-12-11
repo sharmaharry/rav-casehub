@@ -1,0 +1,53 @@
+@inherits AppComponent
+@inject DocumentService Documents
+
+<div class="card mb-3">
+    <div class="card-header"><strong>Documents</strong></div>
+    <div class="card-body">
+        <Alerts Error="@Error" Success="@Success" />
+        @if (Me.Has(Permissions.DocumentsUpload))
+        {
+            <InputFile class="form-control form-control-sm mb-2" OnChange="Upload" disabled="@Busy" />
+        }
+        @if (_docs.Count > 0)
+        {
+            <ul class="list-unstyled mb-0">
+                @foreach (var d in _docs)
+                {
+                    <li class="d-flex justify-content-between border-bottom py-1">
+                        <a href="/documents/@d.Id" target="_blank">@d.FileName</a>
+                        <span class="small text-muted">
+                            @(d.SizeBytes / 1024) KB · @Date(d.UploadedAt)
+                            @if (Me.Has(Permissions.DocumentsUpload))
+                            {
+                                <button class="btn btn-sm btn-link text-danger py-0" @onclick='() => RunAndReload(() => Documents.DeleteAsync(d.Id), "Document removed.")'>Remove</button>
+                            }
+                        </span>
+                    </li>
+                }
+            </ul>
+        }
+        else if (Loaded) { <p class="text-muted small mb-0">No documents.</p> }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SubjectType SubjectType { get; set; }
+    [Parameter, EditorRequired] public Guid SubjectId { get; set; }
+
+    private List<Document> _docs = [];
+
+    protected override async Task LoadAsync()
+    {
+        if (Me.Has(Permissions.DocumentsView)) _docs = await Documents.ListAsync(SubjectType, SubjectId);
+    }
+
+    private async Task Upload(InputFileChangeEventArgs e)
+    {
+        await RunAndReload(async () =>
+        {
+            await using var stream = e.File.OpenReadStream(maxAllowedSize: 25 * 1024 * 1024);
+            await Documents.UploadAsync(SubjectType, SubjectId, e.File.Name, e.File.ContentType, stream);
+        }, "Document uploaded.");
+    }
+}

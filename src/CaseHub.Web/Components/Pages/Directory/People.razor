@@ -1,0 +1,61 @@
+@page "/people"
+@inherits AppComponent
+@inject DirectoryService Directory
+
+<PageTitle>People · CaseHub</PageTitle>
+<div class="d-flex align-items-center mb-3">
+    <h1 class="mb-0">People</h1>
+    @if (Me.Has(Permissions.DirectoryEdit))
+    {
+        <button class="btn btn-primary ms-auto" @onclick="() => _creating = !_creating">New person</button>
+    }
+</div>
+<Alerts Error="@Error" Success="@Success" />
+
+@if (_creating)
+{
+    <div class="card mb-3"><div class="card-body">
+        <p class="small text-muted">Use this for people who are not part of a household (e.g. the subject of an individual case). To add family members, open their household.</p>
+        <div class="row g-2">
+            <div class="col-md-3"><label class="form-label small">First name *</label><input class="form-control" @bind="_first" /></div>
+            <div class="col-md-3"><label class="form-label small">Last name *</label><input class="form-control" @bind="_last" /></div>
+            <div class="col-md-2"><label class="form-label small">Date of birth</label><input type="date" class="form-control" @bind="_dob" /></div>
+            <div class="col-md-2"><label class="form-label small">Phone</label><input class="form-control" @bind="_phone" /></div>
+            <div class="col-md-2"><label class="form-label small">E-mail</label><input type="email" class="form-control" @bind="_email" /></div>
+        </div>
+        <button class="btn btn-success mt-3" disabled="@Busy" @onclick="Create">Create person</button>
+    </div></div>
+}
+
+<input class="form-control mb-3" placeholder="Search by name…" @bind="_search" @bind:event="oninput" @bind:after="ReloadAsync" />
+
+<table class="table table-hover bg-white">
+    <thead><tr><th>Name</th><th>Date of birth</th><th>Age</th></tr></thead>
+    <tbody>
+    @foreach (var p in _rows)
+    {
+        <tr>
+            <td><a href="people/@p.Id">@p.FullName</a></td>
+            <td>@p.DateOfBirth?.ToString("dd MMM yyyy")</td>
+            <td>@p.AgeOn(DateOnly.FromDateTime(DateTime.UtcNow))</td>
+        </tr>
+    }
+    </tbody>
+</table>
+
+@code {
+    private List<Person> _rows = [];
+    private string? _search, _first, _last, _phone, _email;
+    private DateTime? _dob;
+    private bool _creating;
+
+    protected override async Task LoadAsync() => _rows = await Directory.SearchPeopleAsync(_search, 200);
+
+    private async Task Create()
+    {
+        Guid id = default;
+        if (await Run(async () => id = await Directory.CreatePersonAsync(
+                new PersonInput(_first ?? string.Empty, _last ?? string.Empty, null, _dob is { } d ? DateOnly.FromDateTime(d) : null, null, _phone, _email))))
+            Nav.NavigateTo($"people/{id}");
+    }
+}

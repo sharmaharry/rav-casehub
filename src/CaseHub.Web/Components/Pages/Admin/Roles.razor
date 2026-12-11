@@ -1,0 +1,63 @@
+@page "/admin/roles"
+@inherits AppComponent
+@inject AdminService Admin
+
+<PageTitle>Access roles · CaseHub</PageTitle>
+<h1>Access roles</h1>
+<p class="text-muted">Roles bundle permissions. Users get a role at a specific location.</p>
+<Alerts Error="@Error" Success="@Success" />
+
+<div class="table-responsive">
+<table class="table table-sm bg-white text-center align-middle">
+    <thead>
+        <tr>
+            <th class="text-start">Permission</th>
+            @foreach (var r in _roles) { <th>@r.Name</th> }
+            <th><input class="form-control form-control-sm" placeholder="New role" @bind="_newRole" /></th>
+        </tr>
+    </thead>
+    <tbody>
+    @foreach (var p in Permissions.All)
+    {
+        <tr>
+            <td class="text-start"><code>@p</code></td>
+            @foreach (var r in _roles)
+            {
+                <td><input type="checkbox" class="form-check-input" checked="@_matrix[r.Id].Contains(p)" @onchange="e => Toggle(r.Id, p, e.Value is true)" /></td>
+            }
+            <td></td>
+        </tr>
+    }
+    <tr>
+        <td></td>
+        @foreach (var r in _roles) { <td><button class="btn btn-sm btn-primary" @onclick="() => Save(r)">Save</button></td> }
+        <td><button class="btn btn-sm btn-outline-primary" @onclick="Create">Create</button></td>
+    </tr>
+    </tbody>
+</table>
+</div>
+
+@code {
+    private List<AccessRole> _roles = [];
+    private Dictionary<Guid, HashSet<string>> _matrix = [];
+    private string? _newRole;
+
+    protected override async Task LoadAsync()
+    {
+        _roles = await Admin.RolesAsync();
+        _matrix = _roles.ToDictionary(r => r.Id, r => r.Permissions.Select(p => p.Permission).ToHashSet());
+    }
+
+    private void Toggle(Guid roleId, string permission, bool on)
+    {
+        if (on) _matrix[roleId].Add(permission); else _matrix[roleId].Remove(permission);
+    }
+
+    private Task Save(AccessRole r) => RunAndReload(() => Admin.SaveRoleAsync(r.Id, r.Name, r.Description, _matrix[r.Id]), $"{r.Name} saved.");
+
+    private async Task Create()
+    {
+        await RunAndReload(() => Admin.SaveRoleAsync(Guid.Empty, _newRole ?? string.Empty, null, [Permissions.DirectoryView, Permissions.CasesView]), "Role created.");
+        if (Error is null) _newRole = null;
+    }
+}

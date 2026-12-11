@@ -1,0 +1,9 @@
+@if (Show)
+{
+    <button class="btn btn-sm btn-link text-danger py-0" @onclick="OnClick">remove</button>
+}
+
+@code {
+    [Parameter] public bool Show { get; set; }
+    [Parameter] public EventCallback OnClick { get; set; }
+}

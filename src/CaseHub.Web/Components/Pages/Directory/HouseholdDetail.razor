@@ -1,0 +1,158 @@
+@page "/households/{Id:guid}"
+@inherits AppComponent
+@inject DirectoryService Directory
+@inject CaseService Cases
+
+<PageTitle>@(_h?.Name ?? "Household") · CaseHub</PageTitle>
+<Alerts Error="@Error" Success="@Success" />
+
+@if (_h is not null)
+{
+    <div class="d-flex align-items-center mb-3 gap-2">
+        <h1 class="mb-0">@_h.Name</h1>
+        @if (Me.Has(Permissions.CasesEdit))
+        {
+            <a class="btn btn-primary ms-auto" href="cases/new?householdId=@_h.Id">Open a case</a>
+        }
+    </div>
+
+    <div class="row g-4">
+        <div class="col-lg-7">
+            <div class="card mb-3">
+                <div class="card-header d-flex"><strong>Members</strong>
+                    @if (Me.Has(Permissions.DirectoryEdit))
+                    {
+                        <button class="btn btn-sm btn-link ms-auto" @onclick="() => _adding = !_adding">Add member</button>
+                        <button class="btn btn-sm btn-link" @onclick="StartEdit">Edit household</button>
+                    }
+                </div>
+                <div class="card-body">
+                    @if (_editing)
+                    {
+                        <div class="row g-2 mb-3">
+                            <div class="col-md-6"><input class="form-control form-control-sm" @bind="_editName" /></div>
+                            <div class="col-md-4">
+                                <select class="form-select form-select-sm" @bind="_editPrimary">
+                                    @foreach (var m in _h.Members) { <option value="@m.PersonId">@m.Person!.FullName</option> }
+                                </select>
+                            </div>
+                            <div class="col-md-2"><button class="btn btn-sm btn-primary" @onclick="SaveHousehold">Save</button></div>
+                        </div>
+                    }
+                    @if (_adding)
+                    {
+                        <div class="row g-2 mb-3 border rounded p-2 mx-0">
+                            <div class="col-md-3"><input class="form-control form-control-sm" placeholder="First name *" @bind="_first" /></div>
+                            <div class="col-md-3"><input class="form-control form-control-sm" placeholder="Last name *" @bind="_last" /></div>
+                            <div class="col-md-2"><input type="date" class="form-control form-control-sm" title="Date of birth" @bind="_dob" /></div>
+                            <div class="col-md-2">
+                                <select class="form-select form-select-sm" @bind="_memberType">
+                                    <option value="@MemberType.Adult">Adult</option>
+                                    <option value="@MemberType.Child">Child</option>
+                                </select>
+                            </div>
+                            <div class="col-md-2"><button class="btn btn-sm btn-success w-100" disabled="@Busy" @onclick="AddMember">Add</button></div>
+                        </div>
+                    }
+                    <table class="table table-sm mb-0">
+                        <thead><tr><th>Name</th><th>Type</th><th>Age</th><th>Phone</th><th>E-mail</th><th></th></tr></thead>
+                        <tbody>
+                        @foreach (var m in _h.Members.OrderBy(m => m.MemberType).ThenBy(m => m.Person!.DateOfBirth))
+                        {
+                            var p = m.Person!;
+                            <tr>
+                                <td><a href="people/@p.Id">@p.FullName</a> @if (p.Id == _h.PrimaryContactPersonId) { <span class="badge text-bg-light">primary</span> }</td>
+                                <td>@m.MemberType</td>
+                                <td>@p.AgeOn(Today)</td>
+                                <td>@p.PhoneNumbers.OrderByDescending(x => x.IsPreferred).FirstOrDefault()?.Number</td>
+                                <td>@p.EmailAddresses.OrderByDescending(x => x.IsPreferred).FirstOrDefault()?.Address</td>
+                                <td class="text-end">
+                                    @if (Me.Has(Permissions.DirectoryEdit) && p.Id != _h.PrimaryContactPersonId)
+                                    {
+                                        <button class="btn btn-sm btn-link text-danger py-0" @onclick='() => RunAndReload(() => Directory.RemoveMemberAsync(_h.Id, p.Id), "Member removed.")'>Remove</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                    @{ var concerns = _h.Members.Where(m => !string.IsNullOrWhiteSpace(m.Person!.Concerns)).ToList(); }
+                    @if (concerns.Count > 0)
+                    {
+                        <div class="alert alert-warning mt-3 mb-0 py-2">
+                            @foreach (var m in concerns) { <div><strong>@m.Person!.FullName:</strong> @m.Person.Concerns</div> }
+                        </div>
+                    }
+                </div>
+            </div>
+
+            @if (Me.Has(Permissions.CasesView))
+            {
+                <div class="card mb-3">
+                    <div class="card-header"><strong>Cases</strong></div>
+                    <div class="card-body p-0">
+                        <table class="table table-sm mb-0">
+                            @foreach (var c in _cases)
+                            {
+                                <tr>
+                                    <td><a href="cases/@c.Id">@c.Reference</a></td>
+                                    <td>@c.CaseType!.Name</td>
+                                    <td>@c.CurrentStage!.Name</td>
+                                    <td><Badge Value="c.Status" /></td>
+                                    <td>@Date(c.OpenedAt)</td>
+                                </tr>
+                            }
+                            @if (_cases.Count == 0) { <tr><td class="text-muted p-3">No cases.</td></tr> }
+                        </table>
+                    </div>
+                </div>
+            }
+            <VolunteerPanel SubjectType="SubjectType.Household" SubjectId="Id" />
+        </div>
+        <div class="col-lg-5">
+            <CustomFieldsPanel Entity="CustomFieldEntity.Household" EntityId="Id" />
+            <NotesPanel SubjectType="SubjectType.Household" SubjectId="Id" />
+            <DocumentsPanel SubjectType="SubjectType.Household" SubjectId="Id" />
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private Household? _h;
+    private List<Case> _cases = [];
+    private bool _adding, _editing;
+    private string? _first, _last, _editName;
+    private Guid _editPrimary;
+    private DateTime? _dob;
+    private MemberType _memberType = MemberType.Adult;
+    private static DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow);
+
+    protected override async Task LoadAsync()
+    {
+        _h = await Directory.GetHouseholdAsync(Id);
+        if (Me.Has(Permissions.CasesView)) _cases = await Cases.ForSubjectAsync(SubjectKind.Household, Id);
+    }
+
+    private void StartEdit()
+    {
+        _editing = !_editing;
+        _editName = _h!.Name;
+        _editPrimary = _h.PrimaryContactPersonId ?? _h.Members.First().PersonId;
+    }
+
+    private async Task SaveHousehold()
+    {
+        await RunAndReload(() => Directory.UpdateHouseholdAsync(Id, _editName ?? string.Empty, _editPrimary), "Household updated.");
+        if (Error is null) _editing = false;
+    }
+
+    private async Task AddMember()
+    {
+        await RunAndReload(() => Directory.AddMemberAsync(Id,
+            new PersonInput(_first ?? string.Empty, _last ?? _h!.Members.First().Person!.LastName, null, _dob is { } d ? DateOnly.FromDateTime(d) : null),
+            _memberType), "Member added.");
+        if (Error is null) { _first = _last = null; _dob = null; _adding = false; }
+    }
+}

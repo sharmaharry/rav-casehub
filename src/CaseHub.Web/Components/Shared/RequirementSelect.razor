@@ -1,0 +1,13 @@
+<select class="form-select form-select-sm" value="@Value" @onchange="Changed">
+    <option value="">Choose requirement…</option>
+    @foreach (var d in Definitions) { <option value="@d.Id">@d.Name</option> }
+</select>
+
+@code {
+    [Parameter] public IReadOnlyList<RequirementDefinition> Definitions { get; set; } = [];
+    [Parameter] public Guid? Value { get; set; }
+    [Parameter] public EventCallback<Guid?> ValueChanged { get; set; }
+
+    private Task Changed(ChangeEventArgs e) =>
+        ValueChanged.InvokeAsync(Guid.TryParse(e.Value?.ToString(), out var g) ? g : null);
+}

@@ -1,0 +1,93 @@
+@page "/cases/new"
+@inherits AppComponent
+@inject CaseService Cases
+@inject ConfigurationService Config
+@inject AdminService Admin
+@inject DirectoryService Directory
+
+<PageTitle>Open a case · CaseHub</PageTitle>
+<h1>Open a case</h1>
+<Alerts Error="@Error" />
+
+<div class="card" style="max-width: 760px"><div class="card-body">
+    <div class="mb-3">
+        <label class="form-label">Case type</label>
+        <select class="form-select" @bind="_typeId">
+            <option value="">Choose…</option>
+            @foreach (var t in _types) { <option value="@t.Id">@t.Name (@t.SubjectKind.ToString().ToLowerInvariant())</option> }
+        </select>
+    </div>
+    @if (SelectedType is { } type)
+    {
+        <div class="mb-3">
+            <label class="form-label">@(type.SubjectKind == SubjectKind.Household ? "Household" : "Person")</label>
+            @if (_subject is { } s && _subjectKind == type.SubjectKind)
+            {
+                <div><strong>@s.Name</strong> <button class="btn btn-sm btn-link" @onclick="() => _subject = null">change</button></div>
+            }
+            else
+            {
+                <SubjectPicker Kind="type.SubjectKind" OnPicked="p => { _subject = p; _subjectKind = type.SubjectKind; }" />
+            }
+        </div>
+        <div class="mb-3">
+            <label class="form-label">Summary</label>
+            <textarea class="form-control" rows="3" @bind="_summary"></textarea>
+        </div>
+        <div class="mb-3">
+            <label class="form-label">Assign to</label>
+            <select class="form-select" @bind="_assignee">
+                <option value="">Unassigned</option>
+                @foreach (var u in _workers) { <option value="@u.Id">@u.DisplayName</option> }
+            </select>
+        </div>
+        <button class="btn btn-success" disabled="@Busy" @onclick="Open">Open case</button>
+    }
+</div></div>
+
+@code {
+    [SupplyParameterFromQuery] public Guid? HouseholdId { get; set; }
+    [SupplyParameterFromQuery] public Guid? PersonId { get; set; }
+
+    private List<CaseType> _types = [];
+    private List<User> _workers = [];
+    private string? _typeId, _summary;
+    private string? _assignee;
+    private (Guid Id, string Name)? _subject;
+    private SubjectKind _subjectKind;
+
+    private CaseType? SelectedType => Guid.TryParse(_typeId, out var id) ? _types.FirstOrDefault(t => t.Id == id) : null;
+
+    protected override async Task LoadAsync()
+    {
+        _types = await Config.CaseTypesAsync(activeOnly: true);
+        _workers = await Admin.CaseworkersAsync();
+        _assignee ??= _workers.Any(w => w.Id == Me.UserId) ? Me.UserId.ToString() : null;
+        if (HouseholdId is { } h)
+        {
+            var hh = await Directory.GetHouseholdAsync(h);
+            _subject = (hh.Id, hh.Name); _subjectKind = SubjectKind.Household;
+            _types = _types.Where(t => t.SubjectKind == SubjectKind.Household).ToList();
+        }
+        else if (PersonId is { } p)
+        {
+            var pp = await Directory.GetPersonAsync(p);
+            _subject = (pp.Id, pp.FullName); _subjectKind = SubjectKind.Person;
+            _types = _types.Where(t => t.SubjectKind == SubjectKind.Person).ToList();
+        }
+        if (_types.Count == 1) _typeId = _types[0].Id.ToString();
+    }
+
+    private async Task Open()
+    {
+        var type = SelectedType!;
+        if (_subject is null || _subjectKind != type.SubjectKind) { Error = "Choose who the case is about."; return; }
+        var subjectId = _subject.Value.Id;
+        Guid id = default;
+        if (await Run(async () => id = await Cases.OpenAsync(type.Id,
+                type.SubjectKind == SubjectKind.Household ? subjectId : null,
+                type.SubjectKind == SubjectKind.Person ? subjectId : null,
+                _summary, Guid.TryParse(_assignee, out var a) ? a : null)))
+            Nav.NavigateTo($"cases/{id}");
+    }
+}

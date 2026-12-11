@@ -1,0 +1,85 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject CurrentUser Me
+
+<div class="app-shell">
+    <aside class="app-sidebar">
+        <div class="brand">CaseHub</div>
+        @if (Me.IsRegistered) { <NavMenu /> }
+    </aside>
+    <main class="app-main">
+        <header class="app-topbar">
+            @if (Me.IsRegistered)
+            {
+                @if (Me.Locations.Count > 1)
+                {
+                    <select class="form-select form-select-sm w-auto" value="@Me.LocationId" @onchange="Switch" aria-label="Location">
+                        @foreach (var l in Me.Locations) { <option value="@l.Id">@l.Name</option> }
+                    </select>
+                }
+                else
+                {
+                    <span class="text-muted">@Me.LocationName</span>
+                }
+                <span class="ms-auto">@Me.DisplayName</span>
+                <a class="btn btn-sm btn-link" href="/account/signout" target="_top">Sign out</a>
+            }
+        </header>
+        <article class="app-content">
+            @if (!_ready)
+            {
+                <p class="text-muted">Loading…</p>
+            }
+            else if (!Me.IsRegistered)
+            {
+                <h1>Access not set up</h1>
+                <p>You are signed in, but you don't have a CaseHub account yet. Ask an administrator to add you.</p>
+                @if (Me.UnregisteredSubject is not null)
+                {
+                    <p class="small text-muted">Your sign-in id: <code>@Me.UnregisteredSubject</code></p>
+                }
+            }
+            else if (Me.Locations.Count == 0)
+            {
+                <h1>No locations</h1>
+                <p>Your account has not been given access to any location yet.</p>
+            }
+            else
+            {
+                <ErrorBoundary @ref="_boundary">
+                    <ChildContent>@Body</ChildContent>
+                    <ErrorContent>
+                        <div class="alert alert-danger">Something went wrong. <button class="btn btn-sm btn-link" @onclick="() => _boundary?.Recover()">Try again</button></div>
+                    </ErrorContent>
+                </ErrorBoundary>
+            }
+        </article>
+    </main>
+</div>
+
+<div id="blazor-error-ui">
+    An unhandled error has occurred.
+    <a href="" class="reload">Reload</a>
+    <a class="dismiss">🗙</a>
+</div>
+
+@code {
+    private bool _ready;
+    private ErrorBoundary? _boundary;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Me.EnsureInitializedAsync();
+        Me.LocationChanged += Changed;
+        _ready = true;
+    }
+
+    private void Switch(ChangeEventArgs e)
+    {
+        if (Guid.TryParse(e.Value?.ToString(), out var id)) Me.SwitchLocation(id);
+    }
+
+    private void Changed() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Me.LocationChanged -= Changed;
+}

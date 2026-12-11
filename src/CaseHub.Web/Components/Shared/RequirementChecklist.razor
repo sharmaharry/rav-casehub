@@ -1,0 +1,158 @@
+@inherits AppComponent
+@inject RequirementService Requirements
+@inject ConfigurationService Config
+@inject DocumentService Documents
+
+@if (States.Count == 0)
+{
+    @if (ShowEmpty) { <p class="text-muted small mb-2">No requirements.</p> }
+    return;
+}
+
+@if (!string.IsNullOrEmpty(Title)) { <h6 class="mt-2">@Title</h6> }
+<Alerts Error="@Error" Success="@Success" />
+<table class="table table-sm align-middle mb-2">
+    <tbody>
+    @foreach (var s in States)
+    {
+        <tr>
+            <td class="w-50">
+                @s.Name
+                @if (!s.IsMandatory) { <span class="text-muted small"> (optional)</span> }
+            </td>
+            <td><Badge Value="s.Status" /></td>
+            <td class="small text-muted">
+                @if (s.CompletedAt is not null) { <span>Done @Date(s.CompletedAt)</span> }
+                @if (s.ExpiresAt is not null) { <span> · @(s.Status == RequirementStatus.Exempt ? "exempt until" : "expires") @Date(s.ExpiresAt)</span> }
+                @if (s.ExemptReason is not null) { <span> · @s.ExemptReason</span> }
+            </td>
+            <td class="text-end text-nowrap">
+                @if (!ReadOnly && Me.Has(Permissions.RequirementsComplete))
+                {
+                    <button class="btn btn-sm btn-outline-success" @onclick="() => Open(s, false)">Complete</button>
+                }
+                @if (!ReadOnly && Me.Has(Permissions.RequirementsExempt) && !s.IsSatisfied)
+                {
+                    <button class="btn btn-sm btn-outline-secondary ms-1" @onclick="() => Open(s, true)">Exempt</button>
+                }
+            </td>
+        </tr>
+        @if (_open?.DefinitionId == s.DefinitionId)
+        {
+            var def = _defs.GetValueOrDefault(s.DefinitionId);
+            <tr class="table-light">
+                <td colspan="4">
+                    @if (_exempt)
+                    {
+                        <div class="row g-2">
+                            <div class="col-md-6"><input class="form-control form-control-sm" placeholder="Reason (required)" @bind="_reason" /></div>
+                            <div class="col-md-3"><input type="date" class="form-control form-control-sm" title="Exempt until (optional)" @bind="_until" /></div>
+                            <div class="col-md-3">
+                                <button class="btn btn-sm btn-primary" disabled="@Busy" @onclick="SaveExemption">Save</button>
+                                <button class="btn btn-sm btn-link" @onclick="() => _open = null">Cancel</button>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="row g-2">
+                            <div class="col-md-3">
+                                <label class="form-label small mb-0">Completed on</label>
+                                <input type="date" class="form-control form-control-sm" @bind="_completedOn" />
+                            </div>
+                            <div class="col-md-5">
+                                <label class="form-label small mb-0">Supporting document @(def?.RequiresDocument == true ? "(required)" : "(optional)")</label>
+                                <select class="form-select form-select-sm" @bind="_documentId">
+                                    <option value="">— none —</option>
+                                    @foreach (var d in _docs) { <option value="@d.Id">@d.FileName</option> }
+                                </select>
+                                @if (Me.Has(Permissions.DocumentsUpload))
+                                {
+                                    <InputFile class="form-control form-control-sm mt-1" OnChange="Upload" />
+                                }
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small mb-0">Note @(def?.RequiresNote == true ? "(required)" : "(optional)")</label>
+                                <textarea class="form-control form-control-sm" rows="2" @bind="_note"></textarea>
+                            </div>
+                            <div class="col-12">
+                                <button class="btn btn-sm btn-success" disabled="@Busy" @onclick="SaveCompletion">Record completion</button>
+                                <button class="btn btn-sm btn-link" @onclick="() => _open = null">Cancel</button>
+                            </div>
+                        </div>
+                    }
+                </td>
+            </tr>
+        }
+    }
+    </tbody>
+</table>
+
+@code {
+    [Parameter] public string? Title { get; set; }
+    [Parameter, EditorRequired] public SubjectType SubjectType { get; set; }
+    [Parameter, EditorRequired] public Guid SubjectId { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<RequirementState> States { get; set; } = [];
+    [Parameter] public EventCallback OnChanged { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public bool ShowEmpty { get; set; }
+
+    protected override bool ReloadOnParametersSet => false;
+
+    private Dictionary<Guid, RequirementDefinition> _defs = [];
+    private List<Document> _docs = [];
+    private RequirementState? _open;
+    private bool _exempt;
+    private DateTime _completedOn = DateTime.UtcNow.Date;
+    private string? _documentId;
+    private string? _note;
+    private string? _reason;
+    private DateTime? _until;
+
+    protected override async Task LoadAsync()
+    {
+        _defs = (await Config.RequirementDefinitionsAsync()).ToDictionary(d => d.Id);
+    }
+
+    private async Task Open(RequirementState s, bool exempt)
+    {
+        _open = s; _exempt = exempt;
+        _completedOn = DateTime.UtcNow.Date; _documentId = null; _note = null; _reason = null; _until = null;
+        if (!exempt && Me.Has(Permissions.DocumentsView))
+            await Run(async () => _docs = await Documents.ListAsync(SubjectType, SubjectId));
+    }
+
+    private async Task Upload(InputFileChangeEventArgs e)
+    {
+        await Run(async () =>
+        {
+            await using var stream = e.File.OpenReadStream(maxAllowedSize: 25 * 1024 * 1024);
+            var doc = await Documents.UploadAsync(SubjectType, SubjectId, e.File.Name, e.File.ContentType, stream);
+            _docs = await Documents.ListAsync(SubjectType, SubjectId);
+            _documentId = doc.Id.ToString();
+        }, "Document uploaded.");
+    }
+
+    private async Task SaveCompletion()
+    {
+        var def = _open!;
+        Guid? docId = Guid.TryParse(_documentId, out var g) ? g : null;
+        if (await Run(() => Requirements.CompleteAsync(SubjectType, SubjectId, def.DefinitionId,
+                DateTime.SpecifyKind(_completedOn, DateTimeKind.Utc), docId, _note), $"'{def.Name}' recorded."))
+        {
+            _open = null;
+            await OnChanged.InvokeAsync();
+        }
+    }
+
+    private async Task SaveExemption()
+    {
+        var def = _open!;
+        DateTime? until = _until is { } u ? DateTime.SpecifyKind(u, DateTimeKind.Utc) : null;
+        if (await Run(() => Requirements.ExemptAsync(SubjectType, SubjectId, def.DefinitionId, _reason ?? string.Empty, until), $"'{def.Name}' exempted."))
+        {
+            _open = null;
+            await OnChanged.InvokeAsync();
+        }
+    }
+}

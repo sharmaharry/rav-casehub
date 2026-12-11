@@ -1,0 +1,63 @@
+@inherits AppComponent
+@inject DirectoryService Directory
+@using System.Text.Json
+
+@if (_fields.Count > 0)
+{
+    <div class="card mb-3">
+        <div class="card-header"><strong>Additional details</strong></div>
+        <div class="card-body">
+            <Alerts Error="@Error" Success="@Success" />
+            @foreach (var f in _fields)
+            {
+                <div class="row mb-2 align-items-center">
+                    <label class="col-sm-4 col-form-label col-form-label-sm">@f.Definition.Name @(f.Definition.IsRequired ? "*" : "")</label>
+                    <div class="col-sm-8">
+                        @if (!Me.Has(Permissions.DirectoryEdit))
+                        {
+                            <span>@f.Value?.Display</span>
+                        }
+                        else if (f.Definition.FieldType == CustomFieldType.Choice)
+                        {
+                            <select class="form-select form-select-sm" value="@f.Value?.ValueText" @onchange="e => Save(f, e.Value?.ToString())">
+                                <option value=""></option>
+                                @foreach (var o in Options(f.Definition)) { <option value="@o">@o</option> }
+                            </select>
+                        }
+                        else if (f.Definition.FieldType == CustomFieldType.Boolean)
+                        {
+                            <input type="checkbox" class="form-check-input" checked="@(f.Value?.ValueBool == true)"
+                                   @onchange="e => Save(f, (e.Value is true).ToString())" />
+                        }
+                        else
+                        {
+                            <input class="form-control form-control-sm" type="@(f.Definition.FieldType == CustomFieldType.Date ? "date" : "text")"
+                                   value="@(f.Definition.FieldType == CustomFieldType.Date ? f.Value?.ValueDate?.ToString("yyyy-MM-dd") : f.Value?.Display)"
+                                   @onchange="e => Save(f, e.Value?.ToString())" />
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public CustomFieldEntity Entity { get; set; }
+    [Parameter, EditorRequired] public Guid EntityId { get; set; }
+
+    private List<CustomFieldEntry> _fields = [];
+
+    protected override async Task LoadAsync() => _fields = await Directory.GetCustomFieldsAsync(Entity, EntityId);
+
+    private static IEnumerable<string> Options(CustomFieldDefinition d) =>
+        d.OptionsJson is null ? new List<string>() : JsonSerializer.Deserialize<List<string>>(d.OptionsJson) ?? new List<string>();
+
+    private async Task Save(CustomFieldEntry f, string? value)
+    {
+        // Dates arrive as yyyy-MM-dd from the browser; convert to the en-GB form the service parses.
+        if (f.Definition.FieldType == CustomFieldType.Date && DateOnly.TryParseExact(value, "yyyy-MM-dd", out var d))
+            value = d.ToString("dd/MM/yyyy");
+        await RunAndReload(() => Directory.SetCustomFieldAsync(f.Definition.Id, EntityId, value), $"{f.Definition.Name} saved.");
+    }
+}

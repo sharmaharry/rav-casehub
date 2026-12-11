@@ -1,0 +1,28 @@
+@page "/notes/drafts"
+@inherits AppComponent
+@inject NoteService Notes
+
+<PageTitle>Notes to approve · CaseHub</PageTitle>
+<h1>Notes to approve</h1>
+<Alerts Error="@Error" Success="@Success" />
+
+@foreach (var n in _notes)
+{
+    <div class="card mb-2"><div class="card-body py-2">
+        <div class="small text-muted mb-1">
+            @(n.AuthorName ?? "Unknown") · @DateTimeText(n.Note.OccurredAt ?? n.Note.CreatedAt) ·
+            <a href="@Link(n.Note)">@n.Note.SubjectType</a>
+        </div>
+        <div class="note-text">@n.Note.Content</div>
+        <button class="btn btn-sm btn-success mt-2" @onclick='() => RunAndReload(() => Notes.ApproveAsync(n.Note.Id), "Approved.")'>Approve</button>
+    </div></div>
+}
+@if (Loaded && _notes.Count == 0) { <p class="text-muted">No draft notes waiting.</p> }
+
+@code {
+    private List<NoteView> _notes = [];
+
+    protected override async Task LoadAsync() => _notes = await Notes.DraftsAsync();
+
+    private static string Link(Note n) => n.SubjectType == SubjectType.Arrangement ? "cases" : Home.SubjectLink(n.SubjectType, n.SubjectId);
+}

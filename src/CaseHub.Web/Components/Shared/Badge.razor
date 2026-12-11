@@ -1,0 +1,22 @@
+<span class="badge @Css">@Text</span>
+
+@code {
+    [Parameter, EditorRequired] public object? Value { get; set; }
+
+    private string Text => Value switch
+    {
+        RequirementStatus.ExpiringSoon => "Expiring soon",
+        null => "",
+        _ => Value.ToString()!
+    };
+
+    private string Css => Value switch
+    {
+        RequirementStatus.Met or VolunteerStatus.Approved or VolunteerStatus.Onboarded or ArrangementStatus.Active or NoteStatus.Approved => "text-bg-success",
+        RequirementStatus.Exempt or ArrangementStatus.Setup or VolunteerStatus.Applied or NoteStatus.Draft => "text-bg-info",
+        RequirementStatus.ExpiringSoon or VolunteerStatus.Prospective => "text-bg-warning",
+        RequirementStatus.Expired or RequirementStatus.Missing or VolunteerStatus.Expired or VolunteerStatus.Denied => "text-bg-danger",
+        CaseStatus.Open => "text-bg-primary",
+        _ => "text-bg-secondary"
+    };
+}

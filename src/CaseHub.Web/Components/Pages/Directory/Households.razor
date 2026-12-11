@@ -1,0 +1,63 @@
+@page "/households"
+@inherits AppComponent
+@inject DirectoryService Directory
+
+<PageTitle>Households · CaseHub</PageTitle>
+<div class="d-flex align-items-center mb-3">
+    <h1 class="mb-0">Households</h1>
+    @if (Me.Has(Permissions.DirectoryEdit))
+    {
+        <button class="btn btn-primary ms-auto" @onclick="() => _creating = !_creating">New household</button>
+    }
+</div>
+<Alerts Error="@Error" Success="@Success" />
+
+@if (_creating)
+{
+    <div class="card mb-3"><div class="card-body">
+        <div class="row g-2">
+            <div class="col-md-4"><label class="form-label small">Household name (optional)</label><input class="form-control" @bind="_name" placeholder="e.g. Smith family" /></div>
+            <div class="col-md-4"><label class="form-label small">Primary adult – first name *</label><input class="form-control" @bind="_first" /></div>
+            <div class="col-md-4"><label class="form-label small">Last name *</label><input class="form-control" @bind="_last" /></div>
+            <div class="col-md-4"><label class="form-label small">Date of birth</label><input type="date" class="form-control" @bind="_dob" /></div>
+            <div class="col-md-4"><label class="form-label small">Phone</label><input class="form-control" @bind="_phone" /></div>
+            <div class="col-md-4"><label class="form-label small">E-mail</label><input type="email" class="form-control" @bind="_email" /></div>
+        </div>
+        <button class="btn btn-success mt-3" disabled="@Busy" @onclick="Create">Create household</button>
+    </div></div>
+}
+
+<input class="form-control mb-3" placeholder="Search by household or member name…" @bind="_search" @bind:event="oninput" @bind:after="ReloadAsync" />
+
+<table class="table table-hover bg-white">
+    <thead><tr><th>Household</th><th>Primary contact</th><th>Members</th><th>Open cases</th></tr></thead>
+    <tbody>
+    @foreach (var h in _rows)
+    {
+        <tr>
+            <td><a href="households/@h.Id">@h.Name</a></td>
+            <td>@h.PrimaryContact</td>
+            <td>@h.MemberCount</td>
+            <td>@h.OpenCases</td>
+        </tr>
+    }
+    @if (Loaded && _rows.Count == 0) { <tr><td colspan="4" class="text-muted">No households found.</td></tr> }
+    </tbody>
+</table>
+
+@code {
+    private List<HouseholdSummary> _rows = [];
+    private string? _search, _name, _first, _last, _phone, _email;
+    private DateTime? _dob;
+    private bool _creating;
+
+    protected override async Task LoadAsync() => _rows = await Directory.SearchHouseholdsAsync(_search);
+
+    private async Task Create()
+    {
+        Guid id = default;
+        if (await Run(async () => id = await Directory.CreateHouseholdAsync(_name,
+                new PersonInput(_first ?? string.Empty, _last ?? string.Empty, null, _dob is { } d ? DateOnly.FromDateTime(d) : null, null, _phone, _email))))
+            Nav.NavigateTo($"households/{id}");
+    }
+}

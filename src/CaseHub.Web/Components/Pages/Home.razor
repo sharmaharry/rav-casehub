@@ -1,0 +1,83 @@
+@page "/"
+@inherits AppComponent
+@inject ReportService Reports
+
+<PageTitle>Dashboard · CaseHub</PageTitle>
+<h1>Dashboard</h1>
+<Alerts Error="@Error" />
+
+@if (_d is not null)
+{
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-lg-2"><a class="text-reset text-decoration-none" href="cases"><div class="stat"><div class="value">@_d.OpenCases</div><div class="label">Open cases</div></div></a></div>
+        <div class="col-6 col-lg-2"><a class="text-reset text-decoration-none" href="cases?mine=true"><div class="stat"><div class="value">@_d.MyCases</div><div class="label">Assigned to me</div></div></a></div>
+        <div class="col-6 col-lg-2"><a class="text-reset text-decoration-none" href="cases?overdue=true"><div class="stat"><div class="value text-danger">@_d.OverdueCases</div><div class="label">Past stage target</div></div></a></div>
+        <div class="col-6 col-lg-2"><div class="stat"><div class="value">@_d.ActiveArrangements</div><div class="label">Open arrangements</div></div></div>
+        <div class="col-6 col-lg-2"><div class="stat"><div class="value text-warning">@_d.ExpiringSoon</div><div class="label">Expiring in 30 days</div></div></div>
+        <div class="col-6 col-lg-2"><a class="text-reset text-decoration-none" href="notes/drafts"><div class="stat"><div class="value">@_d.DraftNotes</div><div class="label">Draft notes</div></div></a></div>
+    </div>
+
+    <div class="row g-4">
+        <div class="col-lg-7">
+            <div class="card">
+                <div class="card-header"><strong>Cases past their stage target</strong></div>
+                <div class="card-body p-0">
+                    <table class="table table-sm mb-0">
+                        <thead><tr><th>Case</th><th>Subject</th><th>Stage</th><th>Days</th><th>Assigned</th></tr></thead>
+                        <tbody>
+                        @foreach (var c in _d.Overdue)
+                        {
+                            <tr>
+                                <td><a href="cases/@c.Id">@c.Reference</a></td>
+                                <td>@c.SubjectName</td>
+                                <td>@c.Stage</td>
+                                <td class="text-danger">@c.DaysInStage / @c.SlaDays</td>
+                                <td>@c.AssignedTo</td>
+                            </tr>
+                        }
+                        @if (_d.Overdue.Count == 0) { <tr><td colspan="5" class="text-muted p-3">Nothing overdue.</td></tr> }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        <div class="col-lg-5">
+            <div class="card">
+                <div class="card-header"><strong>Requirements expiring soon</strong></div>
+                <div class="card-body p-0">
+                    <table class="table table-sm mb-0">
+                        <thead><tr><th>Requirement</th><th>For</th><th>Expires</th></tr></thead>
+                        <tbody>
+                        @foreach (var e in _d.Expiring)
+                        {
+                            <tr>
+                                <td>@e.Requirement</td>
+                                <td><a href="@SubjectLink(e.SubjectType, e.SubjectId)">@e.SubjectType</a></td>
+                                <td>@Date(e.ExpiresAt) <span class="text-muted small">(@e.DaysUntilExpiry d)</span></td>
+                            </tr>
+                        }
+                        @if (_d.Expiring.Count == 0) { <tr><td colspan="3" class="text-muted p-3">Nothing expiring in the next 30 days.</td></tr> }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private DashboardSummary? _d;
+
+    protected override async Task LoadAsync()
+    {
+        if (Me.Has(Permissions.CasesView)) _d = await Reports.DashboardAsync();
+    }
+
+    public static string SubjectLink(SubjectType type, Guid id) => type switch
+    {
+        SubjectType.Case => $"cases/{id}",
+        SubjectType.Person => $"people/{id}",
+        SubjectType.Household => $"households/{id}",
+        _ => "cases"
+    };
+}

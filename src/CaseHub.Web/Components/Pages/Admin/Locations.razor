@@ -1,0 +1,35 @@
+@page "/admin/locations"
+@inherits AppComponent
+@inject AdminService Admin
+
+<PageTitle>Locations · CaseHub</PageTitle>
+<h1>Locations</h1>
+<p class="text-muted">Each location has its own people, cases and configuration. Grant users access per location.</p>
+<Alerts Error="@Error" Success="@Success" />
+
+<div class="d-flex gap-2 mb-3" style="max-width: 640px">
+    <input class="form-control form-control-sm" placeholder="Location name" @bind="_name" />
+    <input class="form-control form-control-sm w-25" placeholder="Ref prefix e.g. LDS" @bind="_prefix" />
+    <button class="btn btn-sm btn-primary" @onclick="Create">Add</button>
+</div>
+
+<table class="table table-sm bg-white" style="max-width: 640px">
+    <thead><tr><th>Name</th><th>Case prefix</th><th>Created</th></tr></thead>
+    <tbody>
+    @foreach (var l in _locations) { <tr><td>@l.Name</td><td>@l.CaseRefPrefix</td><td>@Date(l.CreatedAt)</td></tr> }
+    </tbody>
+</table>
+<p class="small text-muted">New locations start with no case types. Configure them after granting yourself access there.</p>
+
+@code {
+    private List<Location> _locations = [];
+    private string? _name, _prefix;
+
+    protected override async Task LoadAsync() => _locations = await Admin.LocationsAsync();
+
+    private async Task Create()
+    {
+        await RunAndReload(() => Admin.CreateLocationAsync(_name ?? string.Empty, _prefix ?? string.Empty), "Location added.");
+        if (Error is null) { _name = _prefix = null; }
+    }
+}

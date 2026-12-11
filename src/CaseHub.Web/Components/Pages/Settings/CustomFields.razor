@@ -1,0 +1,66 @@
+@page "/settings/custom-fields"
+@inherits AppComponent
+@inject ConfigurationService Config
+@using System.Text.Json
+
+<PageTitle>Custom fields · CaseHub</PageTitle>
+<h1>Custom fields</h1>
+<p class="text-muted">Extra details to capture on people, households and cases.</p>
+<Alerts Error="@Error" Success="@Success" />
+
+<div class="card mb-3"><div class="card-body">
+    <div class="row g-2">
+        <div class="col-md-2">
+            <select class="form-select form-select-sm" @bind="_entity">
+                @foreach (var e in Enum.GetValues<CustomFieldEntity>()) { <option value="@e">@e</option> }
+            </select>
+        </div>
+        <div class="col-md-3"><input class="form-control form-control-sm" placeholder="Field name" @bind="_name" /></div>
+        <div class="col-md-2">
+            <select class="form-select form-select-sm" @bind="_type">
+                @foreach (var t in Enum.GetValues<CustomFieldType>()) { <option value="@t">@t</option> }
+            </select>
+        </div>
+        <div class="col-md-3">
+            @if (_type == CustomFieldType.Choice)
+            {
+                <input class="form-control form-control-sm" placeholder="Options, comma separated" @bind="_options" />
+            }
+        </div>
+        <div class="col-md-1 small"><label><input type="checkbox" @bind="_required" /> req'd</label></div>
+        <div class="col-md-1"><button class="btn btn-sm btn-primary" @onclick="Add">Add</button></div>
+    </div>
+</div></div>
+
+<table class="table table-sm bg-white">
+    <thead><tr><th>Applies to</th><th>Name</th><th>Type</th><th>Options</th><th>Required</th><th></th></tr></thead>
+    <tbody>
+    @foreach (var f in _fields)
+    {
+        <tr>
+            <td>@f.EntityType</td><td>@f.Name</td><td>@f.FieldType</td>
+            <td class="small">@(f.OptionsJson is null ? "" : string.Join(", ", JsonSerializer.Deserialize<List<string>>(f.OptionsJson) ?? new List<string>()))</td>
+            <td>@(f.IsRequired ? "Yes" : "")</td>
+            <td><button class="btn btn-sm btn-link text-danger" @onclick='() => RunAndReload(() => Config.DeleteCustomFieldAsync(f.Id), "Field deleted.")'>delete</button></td>
+        </tr>
+    }
+    </tbody>
+</table>
+
+@code {
+    private List<CustomFieldDefinition> _fields = [];
+    private CustomFieldEntity _entity = CustomFieldEntity.Person;
+    private CustomFieldType _type = CustomFieldType.Text;
+    private string? _name, _options;
+    private bool _required;
+
+    protected override async Task LoadAsync() => _fields = await Config.CustomFieldsAsync();
+
+    private async Task Add()
+    {
+        var options = _options?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        await RunAndReload(() => Config.SaveCustomFieldAsync(Guid.Empty, _entity, _name ?? string.Empty, _type, options, _required,
+            _fields.Count(f => f.EntityType == _entity) + 1), "Field added.");
+        if (Error is null) { _name = null; _options = null; }
+    }
+}

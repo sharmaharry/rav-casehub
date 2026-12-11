@@ -1,0 +1,181 @@
+@page "/people/{Id:guid}"
+@inherits AppComponent
+@inject DirectoryService Directory
+@inject CaseService Cases
+
+<PageTitle>@(_p?.FullName ?? "Person") · CaseHub</PageTitle>
+<Alerts Error="@Error" Success="@Success" />
+
+@if (_p is not null)
+{
+    <div class="d-flex align-items-center mb-3 gap-2">
+        <h1 class="mb-0">@_p.FullName</h1>
+        @if (!_p.IsActive) { <span class="badge text-bg-secondary">Inactive</span> }
+        @foreach (var m in _p.Memberships) { <a class="badge text-bg-light text-decoration-none" href="households/@m.HouseholdId">@m.Household!.Name</a> }
+        @if (Me.Has(Permissions.CasesEdit))
+        {
+            <a class="btn btn-primary ms-auto" href="cases/new?personId=@_p.Id">Open a case</a>
+        }
+    </div>
+
+    <div class="row g-4">
+        <div class="col-lg-7">
+            <div class="card mb-3">
+                <div class="card-header d-flex"><strong>Details</strong>
+                    @if (Me.Has(Permissions.DirectoryEdit)) { <button class="btn btn-sm btn-link ms-auto" @onclick="StartEdit">Edit</button> }
+                </div>
+                <div class="card-body">
+                    @if (_edit is not null)
+                    {
+                        <div class="row g-2">
+                            <div class="col-md-4"><label class="form-label small">First name</label><input class="form-control form-control-sm" @bind="_edit.First" /></div>
+                            <div class="col-md-4"><label class="form-label small">Last name</label><input class="form-control form-control-sm" @bind="_edit.Last" /></div>
+                            <div class="col-md-4"><label class="form-label small">Preferred name</label><input class="form-control form-control-sm" @bind="_edit.Preferred" /></div>
+                            <div class="col-md-4"><label class="form-label small">Date of birth</label><input type="date" class="form-control form-control-sm" @bind="_edit.Dob" /></div>
+                            <div class="col-md-4"><label class="form-label small">Gender</label><input class="form-control form-control-sm" @bind="_edit.Gender" /></div>
+                            <div class="col-12"><label class="form-label small">Concerns / safeguarding notes</label><textarea class="form-control form-control-sm" rows="2" @bind="_edit.Concerns"></textarea></div>
+                        </div>
+                        <button class="btn btn-sm btn-primary mt-2" @onclick="SaveDetails">Save</button>
+                        <button class="btn btn-sm btn-link mt-2" @onclick="() => _edit = null">Cancel</button>
+                    }
+                    else
+                    {
+                        <dl class="row mb-0">
+                            <dt class="col-sm-4">Date of birth</dt><dd class="col-sm-8">@_p.DateOfBirth?.ToString("dd MMM yyyy") @(_p.AgeOn(Today) is { } a ? $"(age {a})" : "")</dd>
+                            <dt class="col-sm-4">Gender</dt><dd class="col-sm-8">@_p.Gender</dd>
+                            @if (!string.IsNullOrWhiteSpace(_p.Concerns)) { <dt class="col-sm-4 text-danger">Concerns</dt><dd class="col-sm-8">@_p.Concerns</dd> }
+                        </dl>
+                    }
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-header"><strong>Contact</strong></div>
+                <div class="card-body">
+                    <ul class="list-unstyled mb-2">
+                        @foreach (var x in _p.PhoneNumbers) { <li>📞 @x.Number <span class="text-muted small">@x.PhoneType @(x.IsPreferred ? "· preferred" : "")</span> <RemoveLink OnClick="() => Remove(x.Id)" Show="CanEdit" /></li> }
+                        @foreach (var x in _p.EmailAddresses) { <li>✉ @x.Address <span class="text-muted small">@x.EmailType @(x.IsPreferred ? "· preferred" : "")</span> <RemoveLink OnClick="() => Remove(x.Id)" Show="CanEdit" /></li> }
+                        @foreach (var x in _p.Addresses.OrderByDescending(a => a.IsCurrent)) { <li>🏠 @x <span class="text-muted small">@(x.IsCurrent ? "current" : "previous")</span> <RemoveLink OnClick="() => Remove(x.Id)" Show="CanEdit" /></li> }
+                    </ul>
+                    @if (CanEdit)
+                    {
+                        <div class="row g-2">
+                            <div class="col-md-5"><input class="form-control form-control-sm" placeholder="Phone number" @bind="_phone" /></div>
+                            <div class="col-md-3"><select class="form-select form-select-sm" @bind="_phoneType">@foreach (var t in Enum.GetValues<PhoneType>()) { <option value="@t">@t</option> }</select></div>
+                            <div class="col-md-4"><button class="btn btn-sm btn-outline-primary" @onclick="AddPhone">Add phone</button></div>
+                            <div class="col-md-5"><input class="form-control form-control-sm" placeholder="E-mail" @bind="_email" /></div>
+                            <div class="col-md-3"><select class="form-select form-select-sm" @bind="_emailType">@foreach (var t in Enum.GetValues<EmailType>()) { <option value="@t">@t</option> }</select></div>
+                            <div class="col-md-4"><button class="btn btn-sm btn-outline-primary" @onclick="AddEmail">Add e-mail</button></div>
+                            <div class="col-md-4"><input class="form-control form-control-sm" placeholder="Address line 1" @bind="_addr.Line1" /></div>
+                            <div class="col-md-3"><input class="form-control form-control-sm" placeholder="Town / city" @bind="_addr.City" /></div>
+                            <div class="col-md-2"><input class="form-control form-control-sm" placeholder="Postcode" @bind="_addr.Postcode" /></div>
+                            <div class="col-md-3"><button class="btn btn-sm btn-outline-primary" @onclick="AddAddress">Add address</button></div>
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-header"><strong>Relationships</strong></div>
+                <div class="card-body">
+                    <ul class="list-unstyled">
+                        @foreach (var r in _p.Relationships)
+                        {
+                            <li>@r.RelationshipType of <a href="people/@r.RelatedPersonId">@r.RelatedPerson?.FullName</a>
+                                @if (r.HasLegalCustody) { <span class="badge text-bg-light">legal custody</span> }
+                                @if (r.CanConsent) { <span class="badge text-bg-light">can consent</span> }
+                            </li>
+                        }
+                    </ul>
+                    @if (CanEdit)
+                    {
+                        <div class="row g-2 align-items-center">
+                            <div class="col-md-3"><input class="form-control form-control-sm" placeholder="e.g. Parent" @bind="_relType" /></div>
+                            <div class="col-md-4"><SubjectPicker Kind="SubjectKind.Person" OnPicked="p => _relPerson = p.Id" /></div>
+                            <div class="col-md-3 small">
+                                <label><input type="checkbox" @bind="_relCustody" /> custody</label>
+                                <label class="ms-2"><input type="checkbox" @bind="_relConsent" /> consent</label>
+                            </div>
+                            <div class="col-md-2"><button class="btn btn-sm btn-outline-primary" @onclick="AddRelationship">Add</button></div>
+                        </div>
+                    }
+                </div>
+            </div>
+
+            @if (Me.Has(Permissions.CasesView) && _cases.Count > 0)
+            {
+                <div class="card mb-3">
+                    <div class="card-header"><strong>Cases about this person</strong></div>
+                    <div class="card-body p-0">
+                        <table class="table table-sm mb-0">
+                            @foreach (var c in _cases)
+                            {
+                                <tr><td><a href="cases/@c.Id">@c.Reference</a></td><td>@c.CaseType!.Name</td><td>@c.CurrentStage!.Name</td><td><Badge Value="c.Status" /></td></tr>
+                            }
+                        </table>
+                    </div>
+                </div>
+            }
+            <VolunteerPanel SubjectType="SubjectType.Person" SubjectId="Id" />
+        </div>
+        <div class="col-lg-5">
+            <CustomFieldsPanel Entity="CustomFieldEntity.Person" EntityId="Id" />
+            <NotesPanel SubjectType="SubjectType.Person" SubjectId="Id" />
+            <DocumentsPanel SubjectType="SubjectType.Person" SubjectId="Id" />
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private sealed class EditModel
+    {
+        public string? First, Last, Preferred, Gender, Concerns;
+        public DateTime? Dob;
+    }
+
+    private Person? _p;
+    private List<Case> _cases = [];
+    private EditModel? _edit;
+    private string? _phone, _email, _relType;
+    private PhoneType _phoneType = PhoneType.Mobile;
+    private EmailType _emailType = EmailType.Personal;
+    private Address _addr = new();
+    private Guid? _relPerson;
+    private bool _relCustody, _relConsent;
+
+    private bool CanEdit => Me.Has(Permissions.DirectoryEdit);
+    private static DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow);
+
+    protected override async Task LoadAsync()
+    {
+        _p = await Directory.GetPersonAsync(Id);
+        if (Me.Has(Permissions.CasesView)) _cases = await Cases.ForSubjectAsync(SubjectKind.Person, Id);
+    }
+
+    private void StartEdit() => _edit = new EditModel
+    {
+        First = _p!.FirstName, Last = _p.LastName, Preferred = _p.PreferredName, Gender = _p.Gender, Concerns = _p.Concerns,
+        Dob = _p.DateOfBirth?.ToDateTime(TimeOnly.MinValue)
+    };
+
+    private async Task SaveDetails()
+    {
+        var e = _edit!;
+        await RunAndReload(() => Directory.UpdatePersonAsync(Id,
+            new PersonInput(e.First ?? string.Empty, e.Last ?? string.Empty, e.Preferred, e.Dob is { } d ? DateOnly.FromDateTime(d) : null, e.Gender), e.Concerns), "Saved.");
+        if (Error is null) _edit = null;
+    }
+
+    private async Task AddPhone() { await RunAndReload(() => Directory.AddPhoneAsync(Id, _phone ?? string.Empty, _phoneType, _p!.PhoneNumbers.Count == 0)); if (Error is null) _phone = null; }
+    private async Task AddEmail() { await RunAndReload(() => Directory.AddEmailAsync(Id, _email ?? string.Empty, _emailType, _p!.EmailAddresses.Count == 0)); if (Error is null) _email = null; }
+    private async Task AddAddress() { await RunAndReload(() => Directory.AddAddressAsync(Id, _addr)); if (Error is null) _addr = new(); }
+    private Task Remove(Guid contactId) => RunAndReload(() => Directory.RemoveContactAsync(Id, contactId));
+
+    private async Task AddRelationship()
+    {
+        if (_relPerson is null) { Error = "Choose a person."; return; }
+        await RunAndReload(() => Directory.AddRelationshipAsync(Id, _relPerson.Value, _relType ?? string.Empty, _relCustody, _relConsent), "Relationship added.");
+    }
+}

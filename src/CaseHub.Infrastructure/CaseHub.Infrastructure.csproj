@@ -1,0 +1,27 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      EF Core 10 (LTS). Pomelo has not shipped an EF Core 10 build yet (latest is 9.0.0, which pins EF Core 9,
+      out of support since Nov 2026). Microting.EntityFrameworkCore.MySql is a drop-in fork of Pomelo that tracks
+      EF Core 10: same namespaces and UseMySql() API. Swap back to Pomelo.EntityFrameworkCore.MySql 10.x once released.
+    -->
+    <PackageReference Include="Microting.EntityFrameworkCore.MySql" Version="10.0.3" />
+    <PackageReference Include="EFCore.NamingConventions" Version="10.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CaseHub.Domain\CaseHub.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

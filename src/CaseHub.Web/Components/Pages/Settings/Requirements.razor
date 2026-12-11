@@ -1,0 +1,60 @@
+@page "/settings/requirements"
+@inherits AppComponent
+@inject ConfigurationService Config
+
+<PageTitle>Requirements · CaseHub</PageTitle>
+<h1>Requirements</h1>
+<p class="text-muted">Reusable actions — checks, forms, meetings, documents — that case types, arrangements and volunteer roles can require.</p>
+<Alerts Error="@Error" Success="@Success" />
+
+<div class="card mb-3"><div class="card-body">
+    <h6>@(_edit.Id == Guid.Empty ? "New requirement" : "Edit requirement")</h6>
+    <div class="row g-2">
+        <div class="col-md-4"><input class="form-control form-control-sm" placeholder="Name *" @bind="_edit.Name" /></div>
+        <div class="col-md-5"><input class="form-control form-control-sm" placeholder="Description" @bind="_edit.Description" /></div>
+        <div class="col-md-3"><input type="number" min="1" class="form-control form-control-sm" placeholder="Valid for (days) – blank = forever" @bind="_edit.ValidityDays" /></div>
+        <div class="col-md-5"><input class="form-control form-control-sm" placeholder="Guidance link (optional)" @bind="_edit.InfoLink" /></div>
+        <div class="col-md-7 d-flex gap-3 align-items-center small">
+            <label><input type="checkbox" @bind="_edit.RequiresDocument" /> needs a document</label>
+            <label><input type="checkbox" @bind="_edit.RequiresNote" /> needs a note</label>
+            <label><input type="checkbox" @bind="_edit.IsActive" /> active</label>
+            <button class="btn btn-sm btn-primary ms-auto" @onclick="Save">Save</button>
+            @if (_edit.Id != Guid.Empty) { <button class="btn btn-sm btn-link" @onclick="() => _edit = new()">New</button> }
+        </div>
+    </div>
+</div></div>
+
+<table class="table table-sm table-hover bg-white">
+    <thead><tr><th>Name</th><th>Valid for</th><th>Evidence</th><th>Active</th><th></th></tr></thead>
+    <tbody>
+    @foreach (var d in _defs)
+    {
+        <tr class="@(d.IsActive ? "" : "text-muted")">
+            <td>@d.Name<div class="small text-muted">@d.Description</div></td>
+            <td>@(d.ValidityDays is { } v ? $"{v} days" : "always")</td>
+            <td class="small">@(d.RequiresDocument ? "document " : "")@(d.RequiresNote ? "note" : "")</td>
+            <td>@(d.IsActive ? "Yes" : "No")</td>
+            <td><button class="btn btn-sm btn-link" @onclick="() => Edit(d)">Edit</button></td>
+        </tr>
+    }
+    </tbody>
+</table>
+
+@code {
+    private List<RequirementDefinition> _defs = [];
+    private RequirementDefinition _edit = new();
+
+    protected override async Task LoadAsync() => _defs = await Config.RequirementDefinitionsAsync();
+
+    private void Edit(RequirementDefinition d) => _edit = new RequirementDefinition
+    {
+        Id = d.Id, Name = d.Name, Description = d.Description, ValidityDays = d.ValidityDays, InfoLink = d.InfoLink,
+        RequiresDocument = d.RequiresDocument, RequiresNote = d.RequiresNote, IsActive = d.IsActive
+    };
+
+    private async Task Save()
+    {
+        await RunAndReload(() => Config.SaveRequirementDefinitionAsync(_edit), "Saved.");
+        if (Error is null) _edit = new();
+    }
+}

@@ -1,0 +1,51 @@
+@page "/settings/case-types"
+@inherits AppComponent
+@inject ConfigurationService Config
+
+<PageTitle>Case types · CaseHub</PageTitle>
+<h1>Case types</h1>
+<p class="text-muted">Each case type defines who cases are about, the stages they move through, what must be done at each stage, and the arrangements that can be set up.</p>
+<Alerts Error="@Error" Success="@Success" />
+
+<div class="card mb-3"><div class="card-body">
+    <div class="row g-2">
+        <div class="col-md-4"><input class="form-control form-control-sm" placeholder="New case type name" @bind="_name" /></div>
+        <div class="col-md-3">
+            <select class="form-select form-select-sm" @bind="_kind">
+                <option value="@SubjectKind.Household">About a household</option>
+                <option value="@SubjectKind.Person">About a person</option>
+            </select>
+        </div>
+        <div class="col-md-2"><button class="btn btn-sm btn-primary" @onclick="Create">Create</button></div>
+    </div>
+</div></div>
+
+<table class="table table-hover bg-white">
+    <thead><tr><th>Name</th><th>Subject</th><th>Stages</th><th>Active</th></tr></thead>
+    <tbody>
+    @foreach (var t in _types)
+    {
+        <tr>
+            <td><a href="settings/case-types/@t.Id">@t.Name</a></td>
+            <td>@t.SubjectKind</td>
+            <td class="small">@string.Join(" → ", t.Stages.OrderBy(s => s.SortOrder).Select(s => s.Name))</td>
+            <td>@(t.IsActive ? "Yes" : "No")</td>
+        </tr>
+    }
+    </tbody>
+</table>
+
+@code {
+    private List<CaseType> _types = [];
+    private string? _name;
+    private SubjectKind _kind = SubjectKind.Household;
+
+    protected override async Task LoadAsync() => _types = await Config.CaseTypesAsync();
+
+    private async Task Create()
+    {
+        Guid id = default;
+        if (await Run(async () => id = await Config.SaveCaseTypeAsync(Guid.Empty, _name ?? string.Empty, null, _kind, true)))
+            Nav.NavigateTo($"settings/case-types/{id}");
+    }
+}

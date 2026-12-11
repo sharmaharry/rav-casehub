@@ -1,0 +1,41 @@
+@inject CurrentUser Me
+@implements IDisposable
+
+<nav class="nav flex-column app-nav">
+    <NavLink class="nav-link" href="" Match="NavLinkMatch.All">Dashboard</NavLink>
+    @if (Me.Has(Permissions.CasesView)) { <NavLink class="nav-link" href="cases">Cases</NavLink> }
+    @if (Me.Has(Permissions.DirectoryView))
+    {
+        <NavLink class="nav-link" href="households">Households</NavLink>
+        <NavLink class="nav-link" href="people">People</NavLink>
+    }
+    @if (Me.Has(Permissions.VolunteersView)) { <NavLink class="nav-link" href="volunteers">Volunteers</NavLink> }
+    @if (Me.Has(Permissions.NotesApprove)) { <NavLink class="nav-link" href="notes/drafts">Notes to approve</NavLink> }
+    @if (Me.Has(Permissions.CasesView)) { <NavLink class="nav-link" href="reports">Reports</NavLink> }
+
+    @if (Me.Has(Permissions.ConfigManage))
+    {
+        <div class="nav-heading">Configuration</div>
+        <NavLink class="nav-link" href="settings/case-types">Case types</NavLink>
+        <NavLink class="nav-link" href="settings/requirements">Requirements</NavLink>
+        <NavLink class="nav-link" href="settings/volunteer-roles">Volunteer roles</NavLink>
+        <NavLink class="nav-link" href="settings/custom-fields">Custom fields</NavLink>
+    }
+    @if (Me.Has(Permissions.UsersManage) || Me.Has(Permissions.AuditView))
+    {
+        <div class="nav-heading">Administration</div>
+        @if (Me.Has(Permissions.UsersManage))
+        {
+            <NavLink class="nav-link" href="admin/users">Users</NavLink>
+            <NavLink class="nav-link" href="admin/roles">Access roles</NavLink>
+            <NavLink class="nav-link" href="admin/locations">Locations</NavLink>
+        }
+        @if (Me.Has(Permissions.AuditView)) { <NavLink class="nav-link" href="admin/audit">Audit log</NavLink> }
+    }
+</nav>
+
+@code {
+    protected override void OnInitialized() => Me.LocationChanged += Changed;
+    private void Changed() => _ = InvokeAsync(StateHasChanged);
+    public void Dispose() => Me.LocationChanged -= Changed;
+}

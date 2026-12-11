@@ -1,0 +1,249 @@
+@page "/settings/case-types/{Id:guid}"
+@inherits AppComponent
+@inject ConfigurationService Config
+
+<PageTitle>@(_t?.Name ?? "Case type") · CaseHub</PageTitle>
+<a href="settings/case-types" class="small">← Case types</a>
+<Alerts Error="@Error" Success="@Success" />
+
+@if (_t is null) { return; }
+
+<div class="card mb-3"><div class="card-body">
+    <div class="row g-2 align-items-end">
+        <div class="col-md-4"><label class="form-label small">Name</label><input class="form-control form-control-sm" @bind="_name" /></div>
+        <div class="col-md-4"><label class="form-label small">Description</label><input class="form-control form-control-sm" @bind="_description" /></div>
+        <div class="col-md-2">
+            <label class="form-label small">Cases are about</label>
+            <select class="form-select form-select-sm" @bind="_kind">
+                <option value="@SubjectKind.Household">Household</option>
+                <option value="@SubjectKind.Person">Person</option>
+            </select>
+        </div>
+        <div class="col-md-1"><label class="small"><input type="checkbox" @bind="_active" /> active</label></div>
+        <div class="col-md-1"><button class="btn btn-sm btn-primary" @onclick="SaveType">Save</button></div>
+    </div>
+</div></div>
+
+<div class="row g-4">
+    <div class="col-lg-6">
+        @* ---- Stages ---- *@
+        <div class="card mb-3">
+            <div class="card-header"><strong>Stages</strong> <span class="small text-muted">cases move through these in order</span></div>
+            <div class="card-body">
+                <table class="table table-sm">
+                    @foreach (var s in Stages)
+                    {
+                        <tr>
+                            <td>@s.SortOrder.</td>
+                            <td>@s.Name</td>
+                            <td class="small text-muted">@(s.SlaDays is { } d ? $"target {d} days" : "")</td>
+                            <td class="text-end text-nowrap">
+                                <button class="btn btn-sm btn-link py-0" @onclick="() => Do(() => Config.MoveStageAsync(s.Id, -1))">↑</button>
+                                <button class="btn btn-sm btn-link py-0" @onclick="() => Do(() => Config.MoveStageAsync(s.Id, 1))">↓</button>
+                                <button class="btn btn-sm btn-link py-0" @onclick="() => { _stageEdit = s.Id; _stageName = s.Name; _stageSla = s.SlaDays; }">edit</button>
+                                <button class="btn btn-sm btn-link text-danger py-0" @onclick="() => Do(() => Config.DeleteStageAsync(s.Id))">delete</button>
+                            </td>
+                        </tr>
+                    }
+                </table>
+                <div class="d-flex gap-2">
+                    <input class="form-control form-control-sm" placeholder="Stage name" @bind="_stageName" />
+                    <input type="number" class="form-control form-control-sm w-25" placeholder="Target days" @bind="_stageSla" />
+                    @if (_stageEdit is { } sid)
+                    {
+                        <button class="btn btn-sm btn-primary" @onclick="() => Do(() => Config.UpdateStageAsync(sid, _stageName ?? string.Empty, _stageSla))">Update</button>
+                        <button class="btn btn-sm btn-link" @onclick="() => { _stageEdit = null; _stageName = null; _stageSla = null; }">cancel</button>
+                    }
+                    else
+                    {
+                        <button class="btn btn-sm btn-outline-primary" @onclick="() => Do(() => Config.AddStageAsync(Id, _stageName ?? string.Empty, _stageSla))">Add stage</button>
+                    }
+                </div>
+            </div>
+        </div>
+
+        @* ---- Case requirements ---- *@
+        <div class="card mb-3">
+            <div class="card-header"><strong>Case requirements</strong></div>
+            <div class="card-body">
+                @foreach (var group in RequirementGroups())
+                {
+                    <h6 class="mt-2">@group.Title</h6>
+                    <ul class="list-unstyled small">
+                        @foreach (var r in group.Items)
+                        {
+                            <li>@r.RequirementDefinition!.Name @(r.IsMandatory ? "" : "(optional)")
+                                <button class="btn btn-sm btn-link text-danger py-0" @onclick="() => Do(() => Config.RemoveCaseRequirementAsync(r.Id))">remove</button></li>
+                        }
+                        @if (group.Items.Count == 0) { <li class="text-muted">none</li> }
+                    </ul>
+                }
+                <div class="row g-2 mt-2">
+                    <div class="col-md-5"><RequirementSelect Definitions="_defs" @bind-Value="_reqDef" /></div>
+                    <div class="col-md-4">
+                        <select class="form-select form-select-sm" @bind="_reqWhere">
+                            <option value="Intake">Intake (before leaving first stage)</option>
+                            @foreach (var s in Stages) { <option value="@s.Id">Stage: @s.Name</option> }
+                            <option value="Closeout">Before closing</option>
+                        </select>
+                    </div>
+                    <div class="col-md-1 small"><label><input type="checkbox" @bind="_reqMandatory" /> req'd</label></div>
+                    <div class="col-md-2"><button class="btn btn-sm btn-outline-primary" @onclick="AddCaseRequirement">Add</button></div>
+                </div>
+            </div>
+        </div>
+
+        @* ---- Close reasons ---- *@
+        <div class="card mb-3">
+            <div class="card-header"><strong>Close reasons</strong></div>
+            <div class="card-body">
+                @foreach (var r in _t.CloseReasons.OrderBy(r => r.Name))
+                {
+                    <span class="badge text-bg-light me-1">@r.Name <button class="btn btn-sm btn-link text-danger p-0 ms-1" @onclick="() => Do(() => Config.RemoveCloseReasonAsync(r.Id))">×</button></span>
+                }
+                <div class="d-flex gap-2 mt-2">
+                    <input class="form-control form-control-sm" placeholder="New close reason" @bind="_closeReason" />
+                    <button class="btn btn-sm btn-outline-primary" @onclick="() => Do(() => Config.AddCloseReasonAsync(Id, _closeReason ?? string.Empty))">Add</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        @* ---- Arrangement types ---- *@
+        <div class="card mb-3">
+            <div class="card-header"><strong>Arrangement types</strong> <span class="small text-muted">services or placements set up within a case</span></div>
+            <div class="card-body">
+                @foreach (var a in _t.ArrangementTypes.OrderBy(a => a.Name))
+                {
+                    <div class="border rounded p-2 mb-3">
+                        <strong>@a.Name</strong> <span class="small text-muted">@a.Description</span>
+                        <h6 class="mt-2 small text-uppercase text-muted">Functions (who is involved)</h6>
+                        <ul class="list-unstyled small mb-1">
+                            @foreach (var f in a.Functions)
+                            {
+                                <li>@f.Name — @f.MinCount@(f.MaxCount is { } mx ? $"–{mx}" : "+")
+                                    @if (f.EligibleRole is not null) { <span class="text-muted">· must be approved @f.EligibleRole.Name</span> }
+                                    <button class="btn btn-sm btn-link text-danger py-0" @onclick="() => Do(() => Config.RemoveFunctionAsync(f.Id))">remove</button></li>
+                            }
+                        </ul>
+                        @if (_fnFor == a.Id)
+                        {
+                            <div class="row g-1 mb-2">
+                                <div class="col-4"><input class="form-control form-control-sm" placeholder="Function name" @bind="_fnName" /></div>
+                                <div class="col-2"><input type="number" class="form-control form-control-sm" placeholder="min" @bind="_fnMin" /></div>
+                                <div class="col-2"><input type="number" class="form-control form-control-sm" placeholder="max" @bind="_fnMax" /></div>
+                                <div class="col-4">
+                                    <select class="form-select form-select-sm" @bind="_fnRole">
+                                        <option value="">Anyone</option>
+                                        @foreach (var r in _roles) { <option value="@r.Id">@r.Name</option> }
+                                    </select>
+                                </div>
+                                <div class="col-12"><button class="btn btn-sm btn-outline-primary" @onclick="() => AddFunction(a.Id)">Add function</button></div>
+                            </div>
+                        }
+                        else { <button class="btn btn-sm btn-link px-0" @onclick="() => { _fnFor = a.Id; _reqFor = null; }">+ function</button> }
+
+                        <h6 class="mt-2 small text-uppercase text-muted">Requirements</h6>
+                        <ul class="list-unstyled small mb-1">
+                            @foreach (var r in a.Requirements.OrderBy(r => r.Phase))
+                            {
+                                <li>@r.Phase: @r.RequirementDefinition!.Name @(r.RecurrenceDays is { } rd ? $"(every {rd} days)" : "")
+                                    <button class="btn btn-sm btn-link text-danger py-0" @onclick="() => Do(() => Config.RemoveArrangementRequirementAsync(r.Id))">remove</button></li>
+                            }
+                        </ul>
+                        @if (_reqFor == a.Id)
+                        {
+                            <div class="row g-1">
+                                <div class="col-5"><RequirementSelect Definitions="_defs" @bind-Value="_arrReqDef" /></div>
+                                <div class="col-3">
+                                    <select class="form-select form-select-sm" @bind="_arrPhase">
+                                        @foreach (var p in Enum.GetValues<ArrangementRequirementPhase>()) { <option value="@p">@p</option> }
+                                    </select>
+                                </div>
+                                <div class="col-2">
+                                    @if (_arrPhase == ArrangementRequirementPhase.Monitoring)
+                                    {
+                                        <input type="number" class="form-control form-control-sm" placeholder="every N days" @bind="_arrRecur" />
+                                    }
+                                </div>
+                                <div class="col-2"><button class="btn btn-sm btn-outline-primary" @onclick="() => AddArrangementRequirement(a.Id)">Add</button></div>
+                            </div>
+                        }
+                        else { <button class="btn btn-sm btn-link px-0" @onclick="() => { _reqFor = a.Id; _fnFor = null; }">+ requirement</button> }
+                    </div>
+                }
+                <div class="d-flex gap-2">
+                    <input class="form-control form-control-sm" placeholder="New arrangement type" @bind="_arrName" />
+                    <button class="btn btn-sm btn-outline-primary" @onclick="() => Do(() => Config.SaveArrangementTypeAsync(Id, Guid.Empty, _arrName ?? string.Empty, null))">Add</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private CaseType? _t;
+    private List<RequirementDefinition> _defs = [];
+    private List<VolunteerRole> _roles = [];
+
+    private string? _name, _description, _closeReason, _arrName, _stageName, _fnName, _fnRole;
+    private SubjectKind _kind;
+    private bool _active;
+    private int? _stageSla, _fnMax, _arrRecur;
+    private int _fnMin = 1;
+    private Guid? _stageEdit, _fnFor, _reqFor;
+    private Guid? _reqDef, _arrReqDef;
+    private string _reqWhere = "Intake";
+    private bool _reqMandatory = true;
+    private ArrangementRequirementPhase _arrPhase = ArrangementRequirementPhase.Setup;
+
+    private IEnumerable<CaseStage> Stages => _t!.Stages.OrderBy(s => s.SortOrder);
+
+    protected override async Task LoadAsync()
+    {
+        _t = await Config.CaseTypeAsync(Id);
+        _defs = await Config.RequirementDefinitionsAsync(activeOnly: true);
+        _roles = await Config.VolunteerRolesAsync();
+        _name = _t.Name; _description = _t.Description; _kind = _t.SubjectKind; _active = _t.IsActive;
+    }
+
+    private IEnumerable<(string Title, List<CaseTypeRequirement> Items)> RequirementGroups()
+    {
+        yield return ("Intake", _t!.Requirements.Where(r => r.Phase == CaseRequirementPhase.Intake).ToList());
+        foreach (var s in Stages)
+            yield return ($"Stage: {s.Name}", _t.Requirements.Where(r => r.Phase == CaseRequirementPhase.Stage && r.StageId == s.Id).ToList());
+        yield return ("Before closing", _t.Requirements.Where(r => r.Phase == CaseRequirementPhase.Closeout).ToList());
+    }
+
+    private Task Do(Func<Task> action) => RunAndReload(action, "Saved.");
+
+    private Task SaveType() => Do(() => Config.SaveCaseTypeAsync(Id, _name ?? string.Empty, _description, _kind, _active));
+
+    private async Task AddCaseRequirement()
+    {
+        if (_reqDef is not { } def) { Error = "Choose a requirement."; return; }
+        var (phase, stage) = _reqWhere switch
+        {
+            "Intake" => (CaseRequirementPhase.Intake, (Guid?)null),
+            "Closeout" => (CaseRequirementPhase.Closeout, (Guid?)null),
+            var s => (CaseRequirementPhase.Stage, (Guid?)Guid.Parse(s))
+        };
+        await Do(() => Config.AddCaseRequirementAsync(Id, def, phase, stage, _reqMandatory));
+    }
+
+    private async Task AddFunction(Guid arrangementTypeId)
+    {
+        await Do(() => Config.AddFunctionAsync(arrangementTypeId, _fnName ?? string.Empty, _fnMin, _fnMax, Guid.TryParse(_fnRole, out var r) ? r : null));
+        if (Error is null) { _fnName = null; _fnMax = null; _fnMin = 1; _fnRole = null; }
+    }
+
+    private async Task AddArrangementRequirement(Guid arrangementTypeId)
+    {
+        if (_arrReqDef is not { } def) { Error = "Choose a requirement."; return; }
+        await Do(() => Config.AddArrangementRequirementAsync(arrangementTypeId, def, _arrPhase,
+            _arrPhase == ArrangementRequirementPhase.Monitoring ? _arrRecur : null));
+    }
+}

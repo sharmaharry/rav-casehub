@@ -1,0 +1,89 @@
+@inherits AppComponent
+@inject NoteService Notes
+
+<div class="card mb-3">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <strong>Notes</strong>
+        <span class="small text-muted">@_notes.Count</span>
+    </div>
+    <div class="card-body">
+        <Alerts Error="@Error" Success="@Success" />
+        @if (Me.Has(Permissions.NotesEdit))
+        {
+            <div class="mb-3">
+                <textarea class="form-control" rows="3" placeholder="Add a note…" @bind="_text"></textarea>
+                <div class="d-flex gap-2 mt-2 align-items-center">
+                    <label class="small text-muted">Happened on</label>
+                    <input type="date" class="form-control form-control-sm w-auto" @bind="_occurred" />
+                    <button class="btn btn-sm btn-primary ms-auto" disabled="@Busy" @onclick="Add">Save as draft</button>
+                </div>
+            </div>
+        }
+        @foreach (var n in _notes)
+        {
+            <div class="border-start border-3 ps-3 mb-3 @(n.Note.Status == NoteStatus.Draft ? "border-info" : "border-success")">
+                <div class="small text-muted">
+                    <Badge Value="n.Note.Status" />
+                    @(n.AuthorName ?? "Unknown") · @DateTimeText(n.Note.OccurredAt ?? n.Note.CreatedAt)
+                    @if (n.Note.SubjectType == SubjectType.Arrangement) { <span> · arrangement</span> }
+                    @if (n.ApproverName is not null) { <span> · approved by @n.ApproverName</span> }
+                </div>
+                @if (_editing == n.Note.Id)
+                {
+                    <textarea class="form-control form-control-sm mt-1" rows="3" @bind="_editText"></textarea>
+                    <button class="btn btn-sm btn-primary mt-1" @onclick="() => SaveEdit(n.Note.Id)">Save</button>
+                    <button class="btn btn-sm btn-link mt-1" @onclick="() => _editing = null">Cancel</button>
+                }
+                else
+                {
+                    <div class="note-text">@n.Note.Content</div>
+                    @if (n.CanEdit)
+                    {
+                        <button class="btn btn-sm btn-link px-0" @onclick="() => { _editing = n.Note.Id; _editText = n.Note.Content; }">Edit</button>
+                        <button class="btn btn-sm btn-link text-danger" @onclick="() => RunAndReload(() => Notes.DeleteDraftAsync(n.Note.Id))">Delete</button>
+                    }
+                    @if (n.Note.Status == NoteStatus.Draft && Me.Has(Permissions.NotesApprove))
+                    {
+                        <button class="btn btn-sm btn-link" @onclick='() => RunAndReload(() => Notes.ApproveAsync(n.Note.Id), "Note approved.")'>Approve</button>
+                    }
+                }
+            </div>
+        }
+        @if (Loaded && _notes.Count == 0) { <p class="text-muted small mb-0">No notes yet.</p> }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SubjectType SubjectType { get; set; }
+    [Parameter, EditorRequired] public Guid SubjectId { get; set; }
+    /// <summary>For a case, also show notes recorded against its arrangements.</summary>
+    [Parameter] public bool IncludeArrangements { get; set; }
+
+    private List<NoteView> _notes = [];
+    private string? _text;
+    private DateTime _occurred = DateTime.UtcNow.Date;
+    private Guid? _editing;
+    private string? _editText;
+
+    protected override async Task LoadAsync()
+    {
+        if (!Me.Has(Permissions.NotesView)) return;
+        _notes = IncludeArrangements && SubjectType == SubjectType.Case
+            ? await Notes.ListForCaseAsync(SubjectId)
+            : await Notes.ListAsync(SubjectType, SubjectId);
+    }
+
+    public Task RefreshAsync() => InvokeAsync(async () => { await ReloadAsync(); StateHasChanged(); });
+
+    private async Task Add()
+    {
+        var occurred = DateTime.SpecifyKind(_occurred, DateTimeKind.Utc);
+        if (occurred.Date == DateTime.UtcNow.Date) occurred = DateTime.UtcNow;
+        await RunAndReload(async () => { await Notes.AddAsync(SubjectType, SubjectId, _text ?? string.Empty, occurred); _text = null; }, "Note saved.");
+    }
+
+    private async Task SaveEdit(Guid id)
+    {
+        await RunAndReload(async () => { await Notes.UpdateDraftAsync(id, _editText ?? string.Empty); _editing = null; });
+    }
+}

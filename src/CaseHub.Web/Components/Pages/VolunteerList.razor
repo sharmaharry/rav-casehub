@@ -1,0 +1,89 @@
+@page "/volunteers"
+@inherits AppComponent
+@inject VolunteerService Volunteers
+@inject ConfigurationService Config
+
+<PageTitle>Volunteers · CaseHub</PageTitle>
+<h1>Volunteers</h1>
+<Alerts Error="@Error" Success="@Success" />
+
+<div class="row g-2 mb-3">
+    <div class="col-md-4">
+        <select class="form-select" @bind="_role" @bind:after="ReloadAsync">
+            <option value="">All roles</option>
+            @foreach (var r in _roles) { <option value="@r.Id">@r.Name</option> }
+        </select>
+    </div>
+    <div class="col-md-3">
+        <select class="form-select" @bind="_status" @bind:after="ReloadAsync">
+            <option value="">Any status</option>
+            @foreach (var s in Enum.GetValues<VolunteerStatus>()) { <option value="@s">@s</option> }
+        </select>
+    </div>
+</div>
+
+@if (Me.Has(Permissions.VolunteersEdit))
+{
+    <div class="card mb-3"><div class="card-body">
+        <div class="row g-2 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label small">New application for role</label>
+                <select class="form-select form-select-sm" @bind="_applyRole">
+                    <option value="">Choose…</option>
+                    @foreach (var r in _roles) { <option value="@r.Id">@r.Name (@r.Scope.ToString().ToLowerInvariant())</option> }
+                </select>
+            </div>
+            @if (ApplyRole is { } role)
+            {
+                <div class="col-md-5">
+                    <label class="form-label small">@(role.Scope == VolunteerRoleScope.Person ? "Person" : "Household")</label>
+                    <SubjectPicker Kind="@(role.Scope == VolunteerRoleScope.Person ? SubjectKind.Person : SubjectKind.Household)" OnPicked="p => _applicant = p.Id" />
+                </div>
+                <div class="col-md-2"><button class="btn btn-sm btn-primary" @onclick="Apply">Record application</button></div>
+            }
+        </div>
+    </div></div>
+}
+
+<table class="table table-hover bg-white">
+    <thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Outstanding</th><th>Applied</th></tr></thead>
+    <tbody>
+    @foreach (var v in _rows)
+    {
+        <tr>
+            <td><a href="@(v.SubjectType == SubjectType.Person ? "people" : "households")/@v.SubjectId">@v.SubjectName</a></td>
+            <td>@v.RoleName</td>
+            <td><Badge Value="v.Status" /></td>
+            <td>@v.Outstanding</td>
+            <td>@Date(v.AppliedAt)</td>
+        </tr>
+    }
+    @if (Loaded && _rows.Count == 0) { <tr><td colspan="5" class="text-muted">No volunteers.</td></tr> }
+    </tbody>
+</table>
+
+@code {
+    private List<VolunteerListItem> _rows = [];
+    private List<VolunteerRole> _roles = [];
+    private string? _role, _status, _applyRole;
+    private Guid? _applicant;
+
+    private VolunteerRole? ApplyRole => Guid.TryParse(_applyRole, out var id) ? _roles.FirstOrDefault(r => r.Id == id) : null;
+
+    protected override async Task LoadAsync()
+    {
+        _roles = await Config.VolunteerRolesAsync();
+        _rows = await Volunteers.ListAsync(Guid.TryParse(_role, out var r) ? r : null,
+            Enum.TryParse<VolunteerStatus>(_status, out var s) ? s : null);
+    }
+
+    private async Task Apply()
+    {
+        var role = ApplyRole!;
+        if (_applicant is null) { Error = "Choose who is applying."; return; }
+        await RunAndReload(() => Volunteers.ApplyAsync(role.Id,
+            role.Scope == VolunteerRoleScope.Person ? _applicant : null,
+            role.Scope == VolunteerRoleScope.Household ? _applicant : null), "Application recorded.");
+        _applicant = null;
+    }
+}

@@ -1,0 +1,42 @@
+@inject DirectoryService Directory
+
+<div class="position-relative">
+    <input class="form-control form-control-sm" placeholder="@(Kind == SubjectKind.Household ? "Search households…" : "Search people…")"
+           @bind="_search" @bind:event="oninput" @bind:after="Search" />
+    @if (_results.Count > 0)
+    {
+        <div class="list-group position-absolute w-100 shadow-sm picker-results">
+            @foreach (var r in _results)
+            {
+                <button type="button" class="list-group-item list-group-item-action py-1" @onclick="() => Pick(r)">@r.Name</button>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SubjectKind Kind { get; set; }
+    [Parameter] public EventCallback<(Guid Id, string Name)> OnPicked { get; set; }
+
+    private string? _search;
+    private List<(Guid Id, string Name)> _results = [];
+
+    private async Task Search()
+    {
+        if (string.IsNullOrWhiteSpace(_search) || _search.Trim().Length < 2) { _results = []; return; }
+        try
+        {
+            _results = Kind == SubjectKind.Household
+                ? (await Directory.SearchHouseholdsAsync(_search, 10)).Select(h => (h.Id, h.Name)).ToList()
+                : (await Directory.SearchPeopleAsync(_search, 10)).Select(p => (p.Id, p.FullName)).ToList();
+        }
+        catch (AccessDeniedException) { _results = []; }
+    }
+
+    private async Task Pick((Guid Id, string Name) r)
+    {
+        _search = r.Name;
+        _results = [];
+        await OnPicked.InvokeAsync(r);
+    }
+}
